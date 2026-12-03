@@ -69,7 +69,7 @@ export class MemberLaunch {
     const state = this.store.state;
     const parent = state.members[actor];
     if (!args.brief?.trim()) throw new Error("A launch or resume brief is required");
-    if (!args.model || !args.model.includes("/")) throw new Error("A provider/model is required (normally inherited from the requesting member)");
+    if (!args.model || !args.model.includes("/")) throw new Error(`Model must be provider/model, such as anthropic/claude-opus-4-5${args.model ? `, not "${args.model}"` : ""}. Omit it to use your own model.`);
     const resumed = args.action === "resume" ? state.members[args.id ?? ""] : undefined;
     if (args.action === "resume" && (!resumed || !resumed.sessionFile || !canControl(state, actor, resumed.id))) throw new Error("Resume requires a stopped member you control with a native session file");
     if (resumed && isMain(resumed)) {
