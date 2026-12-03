@@ -11,7 +11,7 @@ export function post(state: TeamState, actor: string, args: Pick<MessageArgs, "r
   const limit = user ? maxMessageText : 16000;
   requireValue(text(args.summary, limit), `A post needs a nonempty summary of at most ${limit} characters`);
   requireValue(args.detail === undefined || text(args.detail), "Detail must be nonempty and at most 16000 characters");
-  const original = args.replyTo === undefined ? undefined : state.messages.find(message => message.id === args.replyTo);
+  const original = args.replyTo === undefined ? undefined : state.messages.find(message => message.id === args.replyTo || String(message.seq) === args.replyTo);
   requireValue(args.replyTo === undefined || original, "Unknown post to reply to");
   requireValue(!args.task || !original?.task || args.task === original.task, "A reply stays on the replied-to post's task");
   const taskId = args.task ?? original?.task;
