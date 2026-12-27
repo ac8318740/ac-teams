@@ -1260,3 +1260,32 @@ test("launch hands an existing task to the new member; its outcome reaches the d
     await until(() => f.notices.some(seq => seq >= outcome.seq));
   } finally { await f.close(); }
 });
+
+for (const interactive of [false, true]) test(`a failed startup reports what Pi printed (${interactive ? "native" : "RPC"})`, async () => {
+  const f = await setup(10, 2, interactive);
+  const broken = join(f.home, "broken-pi"), hung = join(f.home, "hung-pi");
+  writeFileSync(broken, "#!/bin/sh\necho 'Error: unknown option --example' >&2\nexit 1\n", { mode: 0o755 });
+  writeFileSync(hung, "#!/bin/sh\necho 'Waiting for setup' >&2\nexec sleep 30\n", { mode: 0o755 });
+  let agent: RpcAgent | TerminalAgent | undefined;
+  try {
+    f.options.command = broken;
+    await assert.rejects(f.team.handle("root", "agent", launch), /Last output from Pi:\n[^]*unknown option --example/);
+    assert.match(Object.values(f.team.store.state.members).find(member => member.id !== "root")!.error!, /unknown option --example/);
+    // A readiness timeout reads the output of a process that is still running.
+    const options = { cwd: f.home, args: [], env: process.env, command: hung };
+    agent = interactive ? new TerminalAgent({ ...options, id: "hung", dir: f.home, request: async () => {} }) : new RpcAgent(options);
+    if (agent instanceof TerminalAgent) await agent.start();
+    let output = "";
+    for (const end = Date.now() + 5000; !output && Date.now() < end;) { output = await agent.startupOutput(); await new Promise(resolve => setTimeout(resolve, 20)); }
+    assert.match(output, /Waiting for setup/);
+    agent.ready();
+    assert.equal(await agent.startupOutput(), "", "output after startup is never reported");
+    if (interactive) {
+      // A dead pane must not outlive its member if the coordinator is gone.
+      f.options.command = fixture;
+      const member = await f.team.handle("root", "agent", { ...launch, name: "healthy" }) as { id: string };
+      const option = () => execFileSync("tmux", ["-S", join(f.team.store.dir, "t.sock"), "show-options", "-wv", "-t", member.id, "remain-on-exit"], { encoding: "utf8" }).trim();
+      await until(() => option() === "off");
+    }
+  } finally { if (agent?.process.pid) process.kill(agent.process.pid, "SIGKILL"); await agent?.exited; await f.close(); }
+});

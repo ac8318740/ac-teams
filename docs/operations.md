@@ -33,6 +33,8 @@ Other delegation tools remain outside these limits. See [companion tools](usage.
 
 ### Check headroom before adding concurrency
 
+`team_agent list` shows members that are not stopped, plus a `stopped` count. Use `stopped: true` to list the stopped ones, newest first. Both return a short record; `status` returns one member's full record, including its extension selection and session file.
+
 `team_agent list` and `limits` include a fresh `resources` advisory. Launch and teammate resume results include the sample taken before startup.
 
 It reports host available RAM, occupied swap, recent memory stalls, and live/starting member counts. Values are bytes; Linux pressure averages are percentages.

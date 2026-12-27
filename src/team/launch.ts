@@ -14,6 +14,7 @@ import { TerminalAgent } from "../members/terminal-agent.ts";
 import { createWorktree } from "../members/worktrees.ts";
 import { isRecord } from "./connection.ts";
 import { canControl, isLive, isMain, memberName, taskName, type AgentArgs, type Member } from "../types.ts";
+import { cleanText } from "../text.ts";
 import type { CoordinatorOptions } from "./options.ts";
 import type { TeamProtocol } from "./protocol.ts";
 
@@ -121,6 +122,7 @@ export class MemberLaunch {
     this.store.update(next => { next.members[id] = member; });
     let agent: RpcAgent | TerminalAgent | undefined;
     let timer: NodeJS.Timeout | undefined;
+    let ready = false, rejected = false;
     try {
       if (args.worktree && !resumed) {
         member.worktree = await createWorktree(cwd, state.id, id, args.base, args.target);
@@ -145,7 +147,7 @@ export class MemberLaunch {
       const nudgeKey = `${member.cwd}:${inventory.fingerprint}`;
       if (nudge && !this.extensionNudges.has(nudgeKey)) {
         this.extensionNudges.add(nudgeKey);
-        this.options.warning(config ? "Worker extension inventory changed or is unreviewed. Run /teams config; preset definitions are unchanged. 'all' includes newly enabled IDs. Launch results report selected/excluded IDs." : "Worker extension presets are not configured. Workers retain the actual parent extension set; run /teams config to configure lean workers.");
+        this.options.warning(config ? "Worker extension inventory changed or is unreviewed. Run /teams config; preset definitions are unchanged. 'all' includes newly enabled IDs. team_agent status reports selected/excluded IDs." : "Worker extension presets are not configured. Workers retain the actual parent extension set; run /teams config to configure lean workers.");
       }
       for (const warning of selection.warnings) this.options.warning(warning);
       member.extensions = selection;
@@ -159,7 +161,7 @@ export class MemberLaunch {
         ? await this.sandboxRuntime.prepare(id, access, member.cwd, provider, modelId, rpcArgs, identity, sessions)
         : { cwd: member.cwd, args: rpcArgs, command: this.options.command, env: { ...process.env, ...identity, AC_TEAMS_TERMINAL_SOCKET: join(this.store.dir, "t.sock") } };
       const readiness = new Promise<void>((done, fail) => {
-        this.protocol.ready.set(id, { resolve: done, reject: fail });
+        this.protocol.ready.set(id, { resolve: done, reject: error => { rejected = true; fail(error); } });
         // Enforced members start with an empty compile cache, so Pi recompiles TypeScript extensions (about 20 s here).
         timer = setTimeout(() => fail(new Error("ac-teams child readiness timed out")), access ? 90000 : 20000);
       });
@@ -177,6 +179,7 @@ export class MemberLaunch {
       try {
         await Promise.race([readiness, agent.exited.then(() => { throw new Error("Child exited before readiness"); })]);
       } finally { if (timer) clearTimeout(timer); this.protocol.ready.delete(id); }
+      ready = true; agent.ready();
       const rpcState = await agent.request("get_state");
       if (!isRecord(rpcState) || !isRecord(rpcState.model) || rpcState.model.provider !== args.model.slice(0, slash) || rpcState.model.id !== args.model.slice(slash + 1)) throw new Error("Pi did not select the requested model");
       if (rpcState.model.name !== undefined || rpcState.contextUsage !== undefined) this.hooks.event(id, { type: "telemetry", model: args.model, modelName: rpcState.model.name, contextUsage: rpcState.contextUsage ?? null });
@@ -184,8 +187,13 @@ export class MemberLaunch {
       this.hooks.changed();
       if (prompt) await agent.request("prompt", { message: brief, streamingBehavior: "followUp" });
       return { ...this.view(this.store.state.members[id]), resources };
-    } catch (error) {
+    } catch (cause) {
       clearTimeout(timer); this.protocol.ready.delete(id);
+      // A rejected join explains itself, and a stop is deliberate; their output could only expose a resumed conversation.
+      const unexplained = !ready && !rejected && !["stopping", "stopped"].includes(this.store.state.members[id].status);
+      const output = agent && unexplained ? cleanText(await agent.startupOutput()).replace(/\n\s*\n/g, "\n").trim().slice(-3000) : "";
+      const reason = cause instanceof Error ? cause.message : "Startup failed";
+      const error = output ? new Error(`${reason}\nLast output from Pi:\n${output}`, { cause }) : cause;
       if (agent) await agent.stop();
       // The exit handler may already own the container removal; wait for it so a failed launch leaves nothing running.
       await this.sandboxRuntime.release(id);
