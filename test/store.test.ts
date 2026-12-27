@@ -234,6 +234,8 @@ test("posts route to named recipients, never broadcast, and provide bounded lite
   assert.deepEqual(first.recipients, ["child", "other"], "a stopped recipient keeps its post; the sender is excluded");
   const second = store.message("child", { action: "send", summary: "next", replyTo: first.id }) as Message;
   assert.deepEqual(second.recipients, ["root"], "a reply reaches the replied-to author");
+  const byNumber = store.message("child", { action: "send", summary: "by number", replyTo: String(first.seq) }) as Message;
+  assert.equal(byNumber.replyTo, first.id, "a reply may name the post by the number notices show");
   assert.equal(second.seq, first.seq + 1);
   assert.notEqual(second.id, first.id);
   assert.deepEqual(store.message("other", { action: "search", query: ".*" }), [first]);

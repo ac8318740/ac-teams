@@ -579,6 +579,13 @@ test("large valid message and task pages cross the authenticated socket without 
   } finally { connection.close(); await f.close(); }
 });
 
+test("a model without a provider is rejected with the expected format", async () => {
+  const f = await setup();
+  try {
+    await assert.rejects(f.team.handle("root", "agent", { ...launch, model: "claude-opus-4-5" }), /provider\/model, such as anthropic\/claude-opus-4-5, not "claude-opus-4-5"/);
+  } finally { await f.close(); }
+});
+
 test("provider errors remain visible and notify the requesting ancestor", async () => {
   const f = await setup();
   try {
