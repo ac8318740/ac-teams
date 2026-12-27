@@ -17,6 +17,7 @@ export const AgentSchema = Type.Object({
     exclude: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 4096 }), { maxItems: 512, uniqueItems: true })),
   }, { additionalProperties: false, description: "Launch only: choose a user-configured extension preset and optional ID additions/removals before imports. Required safety/auth and coordination cannot be excluded. Omit to use the configured default, or the actual parent-loaded set if unconfigured. Full and include cannot exceed that parent set. Resume keeps saved IDs and loads current installed versions. See /teams config for IDs and configuration; do not invent a preset or silently fall back to full." })),
   worktree: Type.Optional(Type.Boolean()), base: Type.Optional(id), target: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: "Launch with worktree only: the branch this worktree's work should merge into. Not a member ID." })),
+  stopped: Type.Optional(Type.Boolean({ description: "List only: true returns only stopped members, newest first. By default list returns the others and a stopped count." })),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
   depth: Type.Optional(Type.Integer({ minimum: 0, maximum: 10 })),
   task: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: "Launch only: an existing to-do task the new member owns, with you as its delegator. Its activity reaches you; include its goal in the brief." })),
@@ -60,7 +61,7 @@ export const MessageSchema = Type.Object({
   task: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: "Send: link an existing task; its owner and delegator receive the post. History/search: filter to this task." })),
   replyTo: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: "Send: the post ID this answers; its author receives the reply and it stays on that post's task." })),
   query: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
-  after: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+  after: Type.Optional(Type.Integer({ minimum: 0, description: "History/search: return the first matches after this sequence number, oldest first; 0 starts at the beginning. Omit for the newest matches." })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
 }, { additionalProperties: false });
 const UserActionSchema = Type.Object({
   action: Type.Union([Type.Literal("task_request"), Type.Literal("feedback"), Type.Literal("resume"), Type.Literal("promote"), Type.Literal("leave")]),

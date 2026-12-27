@@ -72,10 +72,7 @@ export function message(state: TeamState, actor: string, args: MessageArgs, enve
   if (args.action === "search") requireValue(text(args.query, 500), "Search requires a nonempty query (max 500)");
   if (args.task !== undefined) requireValue(Object.hasOwn(state.tasks, args.task), "History/search task must be an existing task ID");
   if (args.seq !== undefined) requireValue(integer(args.seq, 1), "Invalid message sequence");
-  const results = [];
-  for (const message of state.messages) {
-    if (message.seq > after && (args.task === undefined || message.task === args.task) && (args.seq === undefined || message.seq === args.seq) && (args.action !== "search" || (message.summary.includes(args.query!) || !!message.detail?.includes(args.query!)))) results.push(message);
-    if (results.length === limit) break;
-  }
-  return structuredClone(results);
+  const results = state.messages.filter(message => message.seq > after && (args.task === undefined || message.task === args.task) && (args.seq === undefined || message.seq === args.seq) && (args.action !== "search" || (message.summary.includes(args.query!) || !!message.detail?.includes(args.query!))));
+  // A cursor pages forward; without one, the reader wants the latest posts.
+  return structuredClone(args.after === undefined ? results.slice(-limit) : results.slice(0, limit));
 }

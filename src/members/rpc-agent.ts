@@ -24,6 +24,7 @@ export class RpcAgent extends EventEmitter {
   private pending = new Map<string, { resolve: (data: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>();
   private stopPromise?: Promise<void>;
   private closed = false;
+  private startupErrors?: string = "";
   private leaderIdentity?: string;
   private groupMembers = new Map<number, string>();
 
@@ -48,7 +49,9 @@ export class RpcAgent extends EventEmitter {
     }));
     this.process.once("error", error => this.emit("failure", error));
     this.process.stdin.on("error", error => this.emit("failure", error));
-    this.process.stderr.resume(); // Always drain; provider output may contain private data.
+    // Always drain. Only startup output is kept, because later provider output may contain private data.
+    this.process.stderr.setEncoding("utf8");
+    this.process.stderr.on("data", (chunk: string) => { if (this.startupErrors !== undefined) this.startupErrors = (this.startupErrors + chunk).slice(-4000); });
     this.process.stdout.setEncoding("utf8");
     this.process.stdout.on("data", (chunk: string) => {
       this.buffer += chunk;
@@ -88,6 +91,9 @@ export class RpcAgent extends EventEmitter {
     if (this.process.stdin.destroyed || this.process.stdin.writableEnded) throw new Error("Pi input is closed");
     this.process.stdin.write(JSON.stringify(value) + "\n");
   }
+  /** What Pi printed before it was ready, to explain a failed startup. */
+  async startupOutput(): Promise<string> { return this.startupErrors ?? ""; }
+  ready(): void { this.startupErrors = undefined; }
   request(type: string, fields: Record<string, unknown> = {}, timeout = 10000): Promise<unknown> {
     const id = randomUUID();
     return new Promise((resolve, reject) => {

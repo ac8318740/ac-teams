@@ -162,7 +162,7 @@ Every launch needs a unique descriptive `name`: one or two lowercase words, hyph
 
 `cwd` defaults to the requesting member's directory. `model` (`provider/model`) and `thinking` default to that member's current selection. An explicit override wins. Native Pi selects the model; provider/account rejections remain visible in member status and notify the parent. There is no automatic model retry.
 
-Launch returns the name, a stable member ID, PID, cwd, and native session ID/path. Interactive roots launch native Pi terminals in a team-private tmux server; headless roots keep the RPC transport. Finishing a turn makes the member idle only after Pi reports `agent_settled`. It does not stop the process.
+Launch returns a short record with the name, stable member ID, status, and cwd or worktree; `status` adds the PID and native session ID/path. If Pi exits or times out before it is ready, the error includes the end of its startup output. Interactive roots launch native Pi terminals in a team-private tmux server; headless roots keep the RPC transport. Finishing a turn makes the member idle only after Pi reports `agent_settled`. It does not stop the process.
 
 Children load ac-teams explicitly and seed only the parent's actually loaded extension set. Configure presets by talking with Pi through `/teams config` (no file editing required), then optionally pass `extensions: {preset: "worker", include: ["<parent-extension-id>"], exclude: ["<optional-id>"]}` on launch. `full` can retain only that parent's set; nested delegation cannot widen it. Required safety/provider extensions cannot be excluded. Resume retains saved IDs and current installed versions, not a new preset. Skills, authentication storage, and cwd instructions still use native Pi behavior; any provider extension itself must be retained. Children receive their brief, not the parent's conversation. Load ac-teams only once in the root, either through Pi package settings or an explicit extension path.
 
@@ -234,13 +234,13 @@ Use exact teammate names (such as `"oom-review"`) or member IDs in `recipients`;
 Receipts and stored history retain resolved IDs. Every launch brief includes the delegator's exact recipient ID; use it rather than guessing `Main` or `lead`.
 
 ```json
-{"action":"history","task":"<task-id>","after":0,"limit":20}
+{"action":"history","task":"<task-id>","limit":20}
 {"action":"history","seq":42,"includeDetail":true}
 ```
 
 History and search show summaries in model output by default, with `hasDetail` indicating supporting evidence. Use a notice's `seq` with `includeDetail: true` to retrieve that post's full detail, or `task` to narrow a discussion. Full records remain stored and available in the expanded tool display. These filters do not change routing or board access.
 
-Use the last returned `seq` as the next `after` cursor for the same filter. `search` adds a case-sensitive literal `query` over summaries and detail, even when detail is hidden in the result. Task, sequence, query, and cursor filters combine before pagination. Reads never consume posts. Task and message result pages are limited to 100 items.
+Without `after`, history and search return the newest matches (the oldest if the session running the team coordinator is older than 0.0.44). To read forward from the beginning, start with `after: 0`, then use the last returned `seq` as the next `after` cursor for the same filter. `search` adds a case-sensitive literal `query` over summaries and detail, even when detail is hidden in the result. Task, sequence, query, and cursor filters combine before pagination. Reads never consume posts. Task and message result pages are limited to 100 items.
 
 Notices carry each post's summary and steer into the recipient's next safe point: an idle member wakes, a busy one sees them after its current tool batch. Read history only for detail your own work needs. A notice is acknowledged once it is persisted in the recipient's session, so a crash before that redelivers it. Receipts are scoped to the team and member, and failed acknowledgements remain retryable. Old receipts without that identity may be replayed once after upgrading rather than risk skipping another team's posts.
 

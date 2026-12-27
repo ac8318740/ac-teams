@@ -249,7 +249,7 @@ test("message reads filter by task and exact sequence before pagination without 
   const first = store.message("root", { action: "send", task: task.id, recipients: ["child"], summary: "Review", detail: "Boundary evidence" }) as Message;
   const second = store.message("child", { action: "send", replyTo: first.id, summary: "Fixed" }) as Message;
   const before = readFileSync(join(store.dir, "state.json"), "utf8");
-  assert.deepEqual(store.message("child", { action: "history", task: task.id, limit: 1 }), [first]);
+  assert.deepEqual(store.message("child", { action: "history", task: task.id, after: 0, limit: 1 }), [first]);
   assert.deepEqual(store.message("child", { action: "history", task: task.id, after: first.seq }), [second]);
   assert.deepEqual(store.message("child", { action: "history", seq: first.seq }), [first]);
   assert.deepEqual(store.message("child", { action: "search", task: task.id, query: "Boundary" }), [first]);
