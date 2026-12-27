@@ -17,6 +17,7 @@ import { Connection } from "../src/team/connection.ts";
 import { Store } from "../src/team/store.ts";
 import { readState, teamsHome } from "../src/team/snapshot.ts";
 import { teamEntryType } from "../src/members/main-terminal.ts";
+import { registerTools } from "../src/extension/tools.ts";
 import { createNotices } from "../src/extension/notices.ts";
 
 // SAFETY: this bounded test double implements only the Pi host calls used by the extension.
@@ -498,6 +499,63 @@ test("message sends return receipts while history and search preserve the full m
     assert.deepEqual(await f.execute("team_message", { action: "search", query: "supporting" }), history, "search covers detail");
     await assert.rejects(f.execute("team_message", { action: "send", summary: "to nobody" }), /never broadcast/);
     assert.deepEqual(await f.execute("team_message", { action: "history", after: receipt.seq, limit: 10 }), []);
+  } finally { await f.close(); }
+});
+
+test("agent results are short, count stopped members, and keep full records for status and display", async () => {
+  const f = fixture();
+  const call = async (args: unknown) => {
+    const result = await f.tools.get("team_agent")!.execute(randomUUID(), args, new AbortController().signal, undefined, f.ctx);
+    return { seen: JSON.parse((result.content[0] as { text: string }).text), details: result.details as Record<string, unknown> };
+  };
+  try {
+    await f.event("session_start");
+    const ids: string[] = [];
+    for (const name of ["first", "second", "third"]) {
+      const { seen, details } = await call({ action: "launch", name, brief: "WAIT" });
+      ids.push(seen.id);
+      assert.equal(seen.name, name);
+      assert.equal(seen.extensions, undefined);
+      assert.ok(seen.resources);
+      assert.ok(details.extensions, "display keeps the full record");
+    }
+    for (const id of ids.slice(0, 2)) assert.equal((await call({ action: "stop", id })).seen.status, "stopped");
+    const { seen, details } = await call({ action: "list" });
+    assert.equal(seen.stopped, 2);
+    assert.deepEqual(seen.members.map((member: { id: string }) => member.id), ["root", ids[2]]);
+    assert.equal(seen.members[0].sessionId, f.id, "handoffs can verify a joined main session");
+    assert.equal(seen.members[1].extensions, undefined);
+    assert.equal((details.members as unknown[]).length, 4);
+    const stopped = (await call({ action: "list", stopped: true })).seen;
+    assert.deepEqual(stopped.members.map((member: { id: string }) => member.id), [ids[1], ids[0]]);
+    const full = (await call({ action: "status", id: ids[0] })).seen;
+    assert.ok(full.sessionFile);
+    assert.ok(Array.isArray(full.extensions.ids));
+    assert.equal(full.extensions.fingerprints, undefined);
+  } finally { await f.close(); }
+});
+
+test("agent tool passes notices through and keeps the stopped filter from older coordinators", async () => {
+  const requests: unknown[] = [], tools = new Map<string, ToolDefinition>();
+  const notice = "main-2 runs in tmux; attach with: tmux -S t.sock attach -t second";
+  const handle = async (_operation: string, args: { action: string }) => { requests.push(args); return args.action === "resume" ? notice : { members: [] }; };
+  // SAFETY: registration and team_agent use only these host and session members.
+  registerTools({ registerTool(tool: ToolDefinition) { tools.set(tool.name, tool); } } as unknown as ExtensionAPI, { handle, memberLabels: () => new Map(), memberId: () => "root", notices: { sent: 0 } } as unknown as Parameters<typeof registerTools>[1], async () => { throw new Error("Unused"); });
+  const call = async (args: unknown) => (await tools.get("team_agent")!.execute("call", args, new AbortController().signal, undefined, {} as ExtensionToolContext)).content[0] as { text: string };
+  assert.equal(JSON.parse((await call({ action: "resume", id: "second", brief: "Continue" })).text), notice);
+  await call({ action: "list", stopped: true });
+  assert.deepEqual(requests[1], { action: "list" });
+});
+
+test("history returns the newest posts unless a cursor asks to read forward", async () => {
+  const f = fixture();
+  const seqs = async (args: object) => (await f.execute("team_message", { action: "history", ...args }) as { seq: number }[]).map(post => post.seq);
+  try {
+    for (let n = 1; n <= 25; n++) await f.execute("team_message", { action: "send", recipients: ["root"], summary: `Post ${n}` });
+    assert.deepEqual(await seqs({}), Array.from({ length: 20 }, (_, n) => n + 6));
+    assert.deepEqual(await seqs({ limit: 2 }), [24, 25]);
+    assert.deepEqual(await seqs({ after: 0, limit: 2 }), [1, 2]);
+    assert.deepEqual(await seqs({ after: 2, limit: 2 }), [3, 4]);
   } finally { await f.close(); }
 });
 

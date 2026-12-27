@@ -28,6 +28,8 @@ export class TerminalAgent extends EventEmitter {
   private identity?: string;
   private timer?: NodeJS.Timeout;
   private closed = false;
+  private starting = true;
+  private output = "";
   private stopPromise?: Promise<void>;
   private files: string[] = [];
   private options: Options;
@@ -52,9 +54,13 @@ export class TerminalAgent extends EventEmitter {
       writeFileSync(script, [...exports,
         "exec " + [...command, ...this.options.args].map(quote).join(" "), ""].join("\n"), { flag: "wx", mode: 0o600 });
       this.files.push(script);
+      // A coordinator killed during this member's last startup can leave its dead pane behind.
+      await tmux(this.socket, ["kill-session", "-t", this.options.id]).catch(() => {});
       const pid = Number(await tmux(this.socket, ["-f", config, "new-session", "-d", "-s", this.options.id,
         "-c", this.options.cwd, "-x", String(process.stdout.columns || 120), "-y", String(process.stdout.rows || 40),
-        "-P", "-F", "#{pane_pid}", "--", "/bin/sh", script]));
+        "-P", "-F", "#{pane_pid}", "--", "/bin/sh", script,
+        // Keep a failed startup on screen until finish() reads it; ready() turns this off.
+        ";", "set-option", "-w", "-t", this.options.id, "remain-on-exit", "on"]));
       if (!Number.isSafeInteger(pid) || pid < 1) throw new Error("tmux did not return a native member PID");
       this.process.pid = pid;
       this.identity = processIdentity(pid);
@@ -64,10 +70,23 @@ export class TerminalAgent extends EventEmitter {
         catch (error) { clearInterval(this.timer); this.emit("failure", error); }
       }, 250);
     } catch (error) {
-      await tmux(this.socket, ["kill-session", "-t", this.options.id]).catch(() => {});
       await this.finish();
       throw error;
     }
+  }
+  /** What Pi printed before it was ready, to explain a failed startup. */
+  async startupOutput(): Promise<string> {
+    if (this.closed) await this.exited; // finish() may still be reading the pane.
+    else if (this.starting) await this.capture();
+    return this.output;
+  }
+  ready(): void {
+    this.starting = false; this.output = "";
+    void tmux(this.socket, ["set-option", "-w", "-t", this.options.id, "remain-on-exit", "off"]).catch(() => {});
+  }
+  private async capture(): Promise<void> {
+    const output = await tmux(this.socket, ["capture-pane", "-p", "-J", "-S", "-50", "-t", this.options.id]).catch(() => "");
+    if (this.starting) this.output = output;
   }
   request(type: string, fields: Record<string, unknown> = {}, timeout = 10000): Promise<unknown> {
     return this.options.request(type, fields, timeout);
@@ -76,6 +95,7 @@ export class TerminalAgent extends EventEmitter {
     if (this.closed) return;
     this.closed = true;
     clearInterval(this.timer);
+    if (this.starting) await this.capture();
     await tmux(this.socket, ["kill-session", "-t", this.options.id]).catch(() => {});
     for (const file of this.files) {
       try { unlinkSync(file); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.emit("failure", error); }

@@ -104,7 +104,7 @@ for (const terminal of [false, true]) test(`stock Pi seeds only actual parent ex
     while ((requests.filter(request => request.child).length < 2 || result === undefined) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
     assert.deepEqual(errors, []);
     assert.ok(result, `parent receives a launch result: ${JSON.stringify({ requests, events }).slice(-4000)}`);
-    assert.match(JSON.stringify(result), /"ids"|\\"ids\\"/);
+    assert.match(JSON.stringify(result), /"name\\*":\\*"seeded\\*"/);
     assert.equal(requests.filter(request => request.child).length, 2, JSON.stringify(result));
     assert.ok(requests.every(request => request.instructions));
     assert.ok(!existsSync(forbidden), "neither installed-but-unloaded nor child-cwd-only extension imported");

@@ -310,7 +310,8 @@ export class Coordinator {
     if (this.closed || this.reloading || !member.model || !member.sessionFile) return;
     const run = this.launcher.run(this.self, { action: "resume", id, brief: "Resume the native session without replaying work.", model: member.model, thinking: member.thinking }, false).catch(error => {
       if (this.closed || sender === id) return;
-      this.store.message(id, { action: "send", recipients: [sender], summary: `${memberName(member)} (${id}) is stopped and could not resume (${error instanceof Error ? error.message : String(error)}). Your post waits until it is resumed.` });
+      // Posts are permanent team history, so startup output stays on the member record.
+      this.store.message(id, { action: "send", recipients: [sender], summary: `${memberName(member)} (${id}) is stopped and could not resume (${(error instanceof Error ? error.message : String(error)).split("\n")[0]}). Your post waits until it is resumed.` });
       this.protocol.notify(sender);
     });
     this.operations.add(run);
