@@ -27,7 +27,7 @@ Run the full application suite:
 npm test
 ```
 
-The runner uses an empty temporary home, unsets `PI_CODING_AGENT_DIR`, and removes the home on exit. Isolation prevents installed user policy and extension settings from changing fixture behavior. Docker credential fixtures select their own agent directories; a fixed override breaks those checks.
+The runner uses an empty temporary home, unsets `PI_CODING_AGENT_DIR` and `AC_TEAMS_*`, and removes the home on exit. Isolation prevents installed user policy and extension settings from changing fixture behavior. Docker credential fixtures select their own agent directories; a fixed override breaks those checks.
 
 Enforced-access tests need a usable Docker daemon and the matching [member image](access.md#set-up-docker); unavailable Docker coverage must be reported as skipped. These containers use no host networking or published ports.
 
