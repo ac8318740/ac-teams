@@ -6,6 +6,7 @@ import { Store } from "./store.ts";
 import type { TeamProtocol } from "./protocol.ts";
 import type { CoordinatorOptions } from "./options.ts";
 import { memberConfigDir } from "../sandbox/runtime.ts";
+import { piCommand } from "../members/pi-command.ts";
 import { launchMain, mainEnv, teamEntryType, type TeamEntry } from "../members/main-terminal.ts";
 import { isMain, isLive, memberName, type Member, type TeamState } from "../types.ts";
 
@@ -44,7 +45,7 @@ export class TeamSessions {
     const member = this.store.state.members[id];
     const notice = await (this.options.launchMain ?? launchMain)({
       id, name: memberName(member), cwd: member.cwd, socket: join(this.store.dir, `m-${id}.sock`), env: mainEnv(),
-      command: [this.options.command ?? process.env.AC_TEAMS_PI ?? "pi", "--session", member.sessionFile!],
+      command: [...(this.options.command ? [this.options.command] : piCommand()), "--session", member.sessionFile!],
     });
     this.store.update(state => { state.members[id].status = "starting"; delete state.members[id].error; });
     return notice;

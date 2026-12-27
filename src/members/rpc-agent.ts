@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
+import { piCommand } from "./pi-command.ts";
 
 function groupIdentity(pid: number, group: number): string | undefined {
   try {
@@ -28,7 +29,8 @@ export class RpcAgent extends EventEmitter {
 
   constructor(options: SpawnOptions) {
     super();
-    this.process = spawn(options.command ?? process.env.AC_TEAMS_PI ?? "pi", options.args, {
+    const [command, ...prefix] = options.command ? [options.command] : piCommand();
+    this.process = spawn(command, [...prefix, ...options.args], {
       cwd: options.cwd, env: options.env, detached: process.platform !== "win32", stdio: "pipe",
     });
     this.process.once("spawn", () => {

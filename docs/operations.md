@@ -1,6 +1,6 @@
 # Operate ac-teams
 
-ac-teams runs on Linux with Node 22.19 or newer and an authenticated `pi` executable on `PATH`. Interactive roots also require `tmux`: each team owns a private server and native member terminals. Headless roots retain RPC members. Both share your OS user's access unless a member is launched with [enforced access](access.md).
+ac-teams runs on Linux with Node 22.19 or newer and an authenticated Pi. Members run the same Pi installation as Main, including standalone builds such as Pi-Bolt, even when `pi` on `PATH` is another version. If ac-teams cannot identify the running installation, it uses `pi` from `PATH`; set `AC_TEAMS_PI` to an executable path to choose one yourself. Interactive roots also require `tmux`: each team owns a private server and native member terminals. Headless roots retain RPC members. Both share your OS user's access unless a member is launched with [enforced access](access.md).
 
 ## Save project trust before launching
 
