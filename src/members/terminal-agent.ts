@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { unlinkSync, writeFileSync } from "node:fs";
 import { promisify } from "node:util";
+import { piCommand } from "./pi-command.ts";
 import { processAlive, processIdentity } from "../process.ts";
 
 const exec = promisify(execFile);
@@ -47,9 +48,9 @@ export class TerminalAgent extends EventEmitter {
       const controlled = ["HERDR_ENV", "ACSTACK_AGENT_ROLE", "PI_LENS_WARM_ATTACH", "NODE_OPTIONS", "PI_CODING_AGENT_DIR", "PI_LENS_HOME", "PILENS_DATA_DIR", "PI_LENS_CONFIG_PATH", "BILLION_CONTEXT_ATTACH", "BILLION_CONTEXT_PROXY", "BILI_CONFIG_FILE"];
       const keys = new Set([...controlled, ...Object.keys(this.options.env).filter(key => key.startsWith("AC_TEAMS_"))]);
       const exports = [...keys].map(key => this.options.env[key] === undefined ? `unset ${key}` : `export ${key}=${quote(this.options.env[key]!)}`);
-      const command = this.options.command ?? process.env.AC_TEAMS_PI ?? "pi";
+      const command = this.options.command ? [this.options.command] : piCommand();
       writeFileSync(script, [...exports,
-        "exec " + [command, ...this.options.args].map(quote).join(" "), ""].join("\n"), { flag: "wx", mode: 0o600 });
+        "exec " + [...command, ...this.options.args].map(quote).join(" "), ""].join("\n"), { flag: "wx", mode: 0o600 });
       this.files.push(script);
       const pid = Number(await tmux(this.socket, ["-f", config, "new-session", "-d", "-s", this.options.id,
         "-c", this.options.cwd, "-x", String(process.stdout.columns || 120), "-y", String(process.stdout.rows || 40),
