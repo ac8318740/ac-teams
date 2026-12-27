@@ -80,11 +80,13 @@ for (const terminal of [false, true]) test(`stock Pi seeds only actual parent ex
   const guardId = (await extensionInventory(root, agent)).entries.find(entry => entry.path === join(agent, "extensions", "guard.ts"))!.id;
   writeFileSync(join(root, ".pi", "ac-teams", "config.json"), JSON.stringify({ workers: { defaultPreset: "full", required: [guardId], presets: { full: { extensions: "all", heapMb: 768 } } } }));
   const packageDir = getPackageDir(), bin = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8")).bin.pi;
-  const cli = join(packageDir, bin), wrapper = join(root, "pi");
-  writeFileSync(wrapper, `#!/bin/sh\nexport HOME='${root}'\nexec '${process.execPath}' '${cli}' "$@"\n`, { mode: 0o700 });
+  const cli = join(packageDir, bin), wrapper = join(root, "pi"), stale = join(root, "stale");
+  // Members must run the parent's Pi, not a different `pi` that comes first on PATH.
+  mkdirSync(stale); writeFileSync(join(stale, "pi"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+  writeFileSync(wrapper, `#!/bin/sh\nexport HOME='${root}' PATH='${stale}':"$PATH"\nexec '${process.execPath}' '${cli}' "$@"\n`, { mode: 0o700 });
   const env = { ...process.env };
   for (const key of Object.keys(env)) if (/^(AC_TEAMS_|PI_LENS|BILI|BILLION_|ACP_|HERDR_)/.test(key)) delete env[key];
-  Object.assign(env, { HOME: root, PI_CODING_AGENT_DIR: agent, AC_TEAMS_PI: wrapper, NODE_OPTIONS: "--max-old-space-size=1024", HERDR_ENV: "0", PI_TELEMETRY: "0" });
+  Object.assign(env, { HOME: root, PI_CODING_AGENT_DIR: agent, NODE_OPTIONS: "--max-old-space-size=1024", HERDR_ENV: "0", PI_TELEMETRY: "0" });
   const args = ["--offline", "--no-session", "-ne", "-ns", "-np", "--no-themes", "-e", join(agent, "extensions", "guard.ts"), "-e", fileURLToPath(new URL("../src/index.ts", import.meta.url)), "--provider", "fixture", "--model", "model"];
   let rpc: RpcAgent | undefined, tui: TerminalAgent | undefined;
   try {

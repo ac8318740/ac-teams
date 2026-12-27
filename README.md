@@ -4,7 +4,7 @@ Persistent agent teams for [Pi](https://github.com/earendil-works/pi): shared ta
 
 ## Install
 
-Requires Linux, Node 22.19 or newer, and an authenticated `pi` executable on `PATH`. Interactive teams also require `tmux` on `PATH`. Tested with Pi 1.4.0 and 1.5.0.
+Requires Linux, Node 22.19 or newer, and an authenticated Pi. Interactive teams also require `tmux` on `PATH`. Tested with Pi 1.4.0, 1.5.0, and 1.11.0, and Pi-Bolt 1.7.3.
 
 ```sh
 pi install npm:ac-teams
