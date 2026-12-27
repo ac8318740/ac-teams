@@ -70,7 +70,7 @@ export class MemberLaunch {
     const state = this.store.state;
     const parent = state.members[actor];
     if (!args.brief?.trim()) throw new Error("A launch or resume brief is required");
-    if (!args.model || !args.model.includes("/")) throw new Error("A provider/model is required (normally inherited from the requesting member)");
+    if (!args.model || !args.model.includes("/")) throw new Error(`Model must be provider/model, such as anthropic/claude-opus-4-5${args.model ? `, not "${args.model}"` : ""}. Omit it to use your own model.`);
     const resumed = args.action === "resume" ? state.members[args.id ?? ""] : undefined;
     if (args.action === "resume" && (!resumed || !resumed.sessionFile || !canControl(state, actor, resumed.id))) throw new Error("Resume requires a stopped member you control with a native session file");
     if (resumed && isMain(resumed)) {
@@ -78,7 +78,7 @@ export class MemberLaunch {
       return this.hooks.resumeMain(resumed.id);
     }
     if (resumed && this.hooks.cleaning(resumed.id)) throw new Error("Worktree cleanup is running; cannot resume this member");
-    if (resumed && (isLive(resumed) || (resumed.pid && processAlive(resumed.pid, resumed.identity)))) throw new Error("Cannot resume a live or uncertain member");
+    if (resumed && (isLive(resumed) || (resumed.pid && processAlive(resumed.pid, resumed.identity)))) throw new Error("Cannot resume a live or uncertain member; send it new instructions with team_message, or stop it with team_agent before resuming");
     const depth = resumed ? resumed.depth : parent.depth + 1;
     if (depth > state.depth || liveMembers(this.store).length >= state.limit) throw new Error("Team depth or live-member ceiling reached (idle members count)");
     if (!resumed && (args.name === "main" || args.name === "root" || Object.values(state.members).some(member => member.name === args.name || member.id === args.name))) throw new Error("Teammate name is already in use or reserved");
