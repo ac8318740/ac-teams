@@ -405,10 +405,10 @@ test("teammate table adds task progress and directory only when they fit", async
 test("teammate search and stopped filter affect only the visible roster and selected session", async () => {
   const data = snapshot();
   data.members = [
-    { id: "scout-id", name: "marketplace-scout", role: "member", status: "stopped", depth: 1, cwd: "/project", notified: 0 },
-    { id: "fix-id", name: "marketplace-fix", role: "member", status: "busy", depth: 1, cwd: "/project", notified: 0 },
-    { id: "test-id", name: "setup-tests", role: "member", status: "idle", needsInput: true, depth: 1, cwd: "/project", notified: 0 },
-    { id: "interrupted-id", name: "interrupted-review", role: "member", status: "interrupted", depth: 1, cwd: "/project", notified: 0 },
+    { id: "scout-id", name: "marketplace-scout", role: "sub", status: "stopped", depth: 1, cwd: "/project", notified: 0 },
+    { id: "fix-id", name: "marketplace-fix", role: "sub", status: "busy", depth: 1, cwd: "/project", notified: 0 },
+    { id: "test-id", name: "setup-tests", role: "sub", status: "idle", needsInput: true, depth: 1, cwd: "/project", notified: 0 },
+    { id: "interrupted-id", name: "interrupted-review", role: "sub", status: "interrupted", depth: 1, cwd: "/project", notified: 0 },
   ];
   const before = JSON.stringify(data);
   const f = await panelFixture(data);

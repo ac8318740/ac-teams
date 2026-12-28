@@ -12,10 +12,10 @@ import { createMemberLabels } from "../src/team/snapshot.ts";
 import type { TeamState, Task, Message } from "../src/types.ts";
 
 function initial(): TeamState {
-  return { version: 5, id: "team", key: "key", limit: 5, depth: 3, tasks: {}, messages: [], members: {
+  return { version: 6, id: "team", key: "key", limit: 5, depth: 3, tasks: {}, messages: [], members: {
     root: { id: "root", role: "main", depth: 0, token: "secret", cwd: "/tmp", status: "idle", notified: 0 },
-    child: { id: "child", role: "member", parent: "root", depth: 1, token: "secret2", cwd: "/tmp", status: "idle", notified: 0 },
-    other: { id: "other", role: "member", parent: "root", depth: 1, token: "secret3", cwd: "/tmp", status: "idle", notified: 0 },
+    child: { id: "child", role: "sub", parent: "root", depth: 1, token: "secret2", cwd: "/tmp", status: "idle", notified: 0 },
+    other: { id: "other", role: "sub", parent: "root", depth: 1, token: "secret3", cwd: "/tmp", status: "idle", notified: 0 },
   } };
 }
 function fixture(t: test.TestContext) {
@@ -135,7 +135,7 @@ test("analysis preferences persist while older snapshots remain readable", t => 
   const saved = JSON.parse(readFileSync(path, "utf8"));
   saved.members.child.analysis = "shared";
   writeFileSync(path, JSON.stringify(saved));
-  assert.throws(() => new Store(initial(), home), /Invalid member analysis preference/);
+  assert.throws(() => new Store(initial(), home), /Invalid teammate analysis preference/);
 });
 
 test("failed mutations preserve memory and durable state; malformed snapshots are refused", t => {
@@ -226,7 +226,7 @@ test("task ownership, frozen edges, and interrupted-descendant release stay sepa
 test("posts route to named recipients, never broadcast, and provide bounded literal cursor searches", t => {
   const { store } = fixture(t);
   store.update(s => { s.members.other.status = "stopped"; });
-  assert.throws(() => store.message("root", { action: "send", summary: "no", recipients: ["child", "unknown"] }), /known member/);
+  assert.throws(() => store.message("root", { action: "send", summary: "no", recipients: ["child", "unknown"] }), /known teammate/);
   assert.throws(() => store.message("root", { action: "send", summary: "no", recipients: ["child", "child"] }));
   assert.throws(() => store.message("root", { action: "send", summary: "no" }), /never broadcast/);
   assert.equal(store.state.messages.length, 0);
@@ -454,7 +454,7 @@ test("task numbers and concise labels survive edits, failures, pagination, and r
   } finally { reopened.close(); }
 });
 
-test("schema 3 migrates the root record to a main session and every other record to a member", t => {
+test("schema 3 migrates the root record to a main teammate and every other record to a member", t => {
   const { home, store } = fixture(t);
   store.task("child", { action: "create", title: "Keep me", description: "Survives migration" });
   const path = join(store.dir, "state.json");
@@ -466,12 +466,12 @@ test("schema 3 migrates the root record to a main session and every other record
   writeFileSync(path, JSON.stringify(legacy));
   const reopened = new Store(initial(), home);
   t.after(() => reopened.close());
-  assert.equal(reopened.state.version, 5);
+  assert.equal(reopened.state.version, 6);
   assert.equal((reopened.state as unknown as Record<string, unknown>).root, undefined);
   assert.match(reopened.state.key, /^[0-9a-f-]{36}$/);
-  assert.deepEqual(Object.fromEntries(Object.values(reopened.state.members).map(member => [member.id, member.role])), { root: "main", child: "member", other: "member" });
+  assert.deepEqual(Object.fromEntries(Object.values(reopened.state.members).map(member => [member.id, member.role])), { root: "main", child: "sub", other: "sub" });
   assert.equal(Object.values(reopened.state.tasks)[0].title, "Keep me");
-  assert.equal(JSON.parse(readFileSync(path, "utf8")).version, 5, "the migration is written back");
+  assert.equal(JSON.parse(readFileSync(path, "utf8")).version, 6, "the migration is written back");
 });
 
 test("v2 tasks gain durable numbers and initial labels without changing existing work", t => {
@@ -489,7 +489,7 @@ test("v2 tasks gain durable numbers and initial labels without changing existing
   const reopened = new Store(initial(), home);
   assert.deepEqual(reopened.state.tasks[first.id], { ...legacy.tasks[first.id], number: 1, label: "Run complete parser" });
   assert.deepEqual(reopened.state.tasks[second.id], { ...legacy.tasks[second.id], number: 2, label: "Review" });
-  assert.equal(reopened.state.version, 5);
+  assert.equal(reopened.state.version, 6);
   const migrated = readFileSync(path, "utf8");
   reopened.close();
   const again = new Store(initial(), home);
@@ -534,6 +534,6 @@ test("schema 4 posts keep their text as the summary, unchanged", t => {
   writeFileSync(path, JSON.stringify(legacy));
   const reopened = new Store(initial(), home);
   t.after(() => reopened.close());
-  assert.equal(reopened.state.version, 5);
+  assert.equal(reopened.state.version, 6);
   assert.deepEqual([reopened.state.messages[0].summary, "text" in reopened.state.messages[0]], ["Line one\nline two", false]);
 });

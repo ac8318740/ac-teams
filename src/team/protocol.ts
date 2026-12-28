@@ -23,7 +23,7 @@ interface ProtocolOptions {
   warning: (message: string) => void;
 }
 
-/** Authenticated member channels, readiness, correlated commands, and durable notices. */
+/** Authenticated teammate channels, readiness, correlated commands, and durable notices. */
 export class TeamProtocol {
   readonly sockets = new Map<string, Socket>();
   readonly connections = new Set<Socket>();
@@ -60,20 +60,20 @@ export class TeamProtocol {
           this.store.update(state => {
             const member = state.members[bound!];
             delete member.needsInput;
-            // A main session is not a coordinator process: its socket is its liveness.
+            // A main teammate is not a coordinator process: its socket is its liveness.
             if (isMain(member) && isLive(member)) member.status = member.status === "stopping" ? "stopped" : "interrupted";
           });
           this.hooks.changed();
         }
         for (const [id, pending] of this.controls) if (pending.member === bound) {
-          clearTimeout(pending.timer); this.controls.delete(id); pending.reject(new Error("Native member disconnected"));
+          clearTimeout(pending.timer); this.controls.delete(id); pending.reject(new Error("Native teammate disconnected"));
         }
       }
     });
     readLines(socket, value => {
       if (!isRecord(value) || typeof value.id !== "string" || value.id.length > 128 || typeof value.member !== "string" || typeof value.token !== "string" || typeof value.operation !== "string") { socket.destroy(); return; }
       if (value.operation === "add_main" && !bound && !this.hooks.closed() && authentic(value.token, this.store.state.key)) {
-        // The team key sits in the private store, so only an unsandboxed session of this user can join as a main session.
+        // The team key sits in the private store, so only an unsandboxed session of this user can join as a main teammate.
         const args = value.args;
         void Promise.resolve().then(() => {
           if (!isRecord(args) || typeof args.sessionId !== "string" || typeof args.cwd !== "string" || (args.sessionFile !== undefined && typeof args.sessionFile !== "string")) throw new Error("Invalid join request");
@@ -91,7 +91,7 @@ export class TeamProtocol {
       const run = async () => {
         if (operation === "join") {
           const previous = this.sockets.get(member.id);
-          if (previous && previous !== socket && !previous.destroyed) throw new Error("Member already connected");
+          if (previous && previous !== socket && !previous.destroyed) throw new Error("Teammate already connected");
           const args = value.args;
           if (!isRecord(args) || typeof args.sessionId !== "string" || typeof args.sessionFile !== "string" || !Array.isArray(args.tools) || !["team_agent", "team_task", "team_message"].every(name => Array.isArray(args.tools) && args.tools.includes(name))) throw new Error("Incomplete ac-teams readiness handshake");
           const loadedPaths = Array.isArray(args.extensionPaths) && args.extensionPaths.length <= 1024 && args.extensionPaths.every(path => typeof path === "string" && path.length <= 8192) ? args.extensionPaths as string[] : undefined;
@@ -100,8 +100,8 @@ export class TeamProtocol {
             if (loadedPaths) this.extensionInventories.set(member.id, await extensionInventory(member.cwd, undefined, loadedPaths.filter(path => path !== this.options.extension)));
           }
           if (main) {
-            // A main session's identity never changes; its transcript may live anywhere the user keeps sessions.
-            if (member.sessionId && args.sessionId !== member.sessionId) throw new Error("This main session's record belongs to another Pi session");
+            // A main teammate's identity never changes; its transcript may live anywhere the user keeps sessions.
+            if (member.sessionId && args.sessionId !== member.sessionId) throw new Error("This main teammate's record belongs to another Pi session");
             this.store.update(state => {
               const current = state.members[member.id];
               current.status = "idle"; delete current.error;
@@ -114,13 +114,13 @@ export class TeamProtocol {
           }
           // The session file chooses a host mount on resume, so it must stay in the directory ac-teams assigned.
           const assigned = this.sessionDirs.get(member.id) ?? this.hooks.sessionDir(member.id);
-          if (!assigned || !within(resolve(args.sessionFile as string), assigned)) throw new Error("Member session file is outside its assigned directory");
-          if (args.trusted !== true) throw new Error("Pi skipped protected project resources. Approve the member cwd with Pi's /trust command before retrying; ac-teams never auto-approves a project.");
+          if (!assigned || !within(resolve(args.sessionFile as string), assigned)) throw new Error("Teammate session file is outside its assigned directory");
+          if (args.trusted !== true) throw new Error("Pi skipped protected project resources. Approve the teammate cwd with Pi's /trust command before retrying; ac-teams never auto-approves a project.");
           const seeded = this.extensionInventories.get(member.id);
           if (member.extensions) {
             if (!loadedPaths || !seeded) throw new Error("Missing actual loaded-extension handshake");
             const allowed = new Set([...seeded.entries.filter(entry => entry.enabled).map(entry => entry.path), this.options.extension]);
-            if (loadedPaths.some(path => !allowed.has(path))) throw new Error("Member loaded an extension outside its parent seed");
+            if (loadedPaths.some(path => !allowed.has(path))) throw new Error("Teammate loaded an extension outside its parent seed");
             for (const required of member.extensions.required) {
               const entry = seeded.entries.find(entry => entry.id === required);
               if (!entry || !loadedPaths.includes(entry.path)) throw new Error(`Required extension did not load: ${required}`);
@@ -154,14 +154,14 @@ export class TeamProtocol {
         return this.hooks.handle(member.id, operation, value.args);
       };
       void run().then(data => send(socket, { id: value.id, data }), error => {
-        if (operation === "join") this.ready.get(member.id)?.reject(error instanceof Error ? error : new Error("Member readiness failed"));
+        if (operation === "join") this.ready.get(member.id)?.reject(error instanceof Error ? error : new Error("Teammate readiness failed"));
         send(socket, { id: value.id, error: error instanceof Error ? error.message : "Team request failed" });
       });
     });
   }
   control(member: string, command: string, args: Record<string, unknown> = {}, timeout = 10000): Promise<unknown> {
     const socket = this.sockets.get(member);
-    if (!socket || socket.destroyed) return Promise.reject(new Error("Native member is not connected"));
+    if (!socket || socket.destroyed) return Promise.reject(new Error("Native teammate is not connected"));
     const id = randomUUID();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.controls.delete(id); reject(new Error(`Native ${command} timed out`)); }, timeout);

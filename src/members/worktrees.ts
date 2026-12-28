@@ -11,7 +11,7 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
 }
 function check(ok: unknown, message: string): asserts ok { if (!ok) throw new Error(message); }
 function identifier(value: string): void {
-  check(typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(value), "Invalid worktree team or member ID");
+  check(typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(value), "Invalid worktree team or teammate ID");
 }
 async function root(cwd: string): Promise<string> {
   return realpath((await git(cwd, "rev-parse", "--show-toplevel")).trim());
@@ -58,7 +58,7 @@ export async function removeWorktree(worktree: Worktree): Promise<void> {
   check(match, "Not an ac-teams worktree branch");
   identifier(match[1]); identifier(match[2]);
   const expected = location(repo, match[1], match[2]);
-  check(worktree.path === expected, "Worktree path does not belong to this team/member");
+  check(worktree.path === expected, "Worktree path does not belong to this team/teammate");
   await safeParent(expected);
   check(await realpath(expected) === expected && (await lstat(expected)).isDirectory(), "Worktree path must be a real directory");
   const fields = (await git(repo, "worktree", "list", "--porcelain", "-z")).split("\0");

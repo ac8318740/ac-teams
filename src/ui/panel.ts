@@ -92,7 +92,7 @@ export async function showTeamsPanel(ctx: ExtensionContext, host: PanelHost, vie
       try {
         const member = snapshot.members.find(member => member.id === id);
         if (member && ["stopped", "interrupted"].includes(member.status)) await host.resume(id);
-        // Main sessions run in their own terminals; resuming one opens it there.
+        // Main teammates run in their own terminals; resuming one opens it there.
         if (member?.role === "main" && id !== host.self) receipt = `${name(id)} runs in its own terminal`;
         else done(id);
       } catch (error) { receipt = `Could not open ${name(id)}: ${clean(String(error))}`; }
@@ -225,7 +225,7 @@ export async function showTeamsPanel(ctx: ExtensionContext, host: PanelHost, vie
         else if (data.toLowerCase() === "c" && tab === 0) begin("feedback");
         else if (data.toLowerCase() === "p" && tab === 1 && !host.child) {
           const id = memberIds()[memberIndex];
-          if (snapshot.members.find(member => member.id === id)?.role !== "member") receipt = "Only a member can be promoted.";
+          if (snapshot.members.find(member => member.id === id)?.role !== "sub") receipt = "Only a sub teammate can be promoted.";
           else { done(undefined); void host.promote(id).catch(error => ctx.ui.notify(`Promotion failed: ${clean(String(error))}`, "error")); return; }
         }
         else if (matchesKey(data, "enter") || data.toLowerCase() === "o") {

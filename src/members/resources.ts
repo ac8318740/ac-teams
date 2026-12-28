@@ -8,7 +8,7 @@ export interface HostResources {
   warnings: string[];
 }
 
-/** On-demand advisory only: no process walks, subprocesses, timers, or per-member budget. */
+/** On-demand advisory only: no process walks, subprocesses, timers, or per-teammate budget. */
 export function hostResources(read: (path: string) => string = path => readFileSync(path, "utf8"), platform: string = process.platform): HostResources {
   const result: HostResources = { scope: "host", memory: null, memoryPressure: null, warnings: [] };
   if (platform === "linux") {
@@ -22,7 +22,7 @@ export function hostResources(read: (path: string) => string = path => readFileS
       const swapTotal = bytes("SwapTotal"), swapFree = bytes("SwapFree");
       if ([totalBytes, availableBytes, swapTotal, swapFree].every(Number.isSafeInteger) && totalBytes > 0 && availableBytes <= totalBytes && swapFree <= swapTotal) {
         result.memory = { totalBytes, availableBytes, swapUsedBytes: swapTotal - swapFree };
-        if (availableBytes < totalBytes * 0.1) result.warnings.push("Host available memory is below 10%. This is low headroom, not a per-member capacity estimate.");
+        if (availableBytes < totalBytes * 0.1) result.warnings.push("Host available memory is below 10%. This is low headroom, not a per-teammate capacity estimate.");
       }
     } catch { /* Missing or unreadable metrics remain explicitly unavailable. */ }
     try {

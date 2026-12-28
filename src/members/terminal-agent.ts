@@ -46,7 +46,7 @@ export class TerminalAgent extends EventEmitter {
       // Credentials travel in a private file, never in tmux's command-line arguments.
       writeFileSync(config, "set -g status off\nset -g prefix None\nset -s extended-keys always\nbind-key -n C-S-Left detach-client\n", { flag: "wx", mode: 0o600 });
       this.files.push(config);
-      // A tmux server retains its first environment; explicitly refresh controlled launch settings on every member.
+      // A tmux server retains its first environment; explicitly refresh controlled launch settings on every teammate.
       const controlled = ["HERDR_ENV", "ACSTACK_AGENT_ROLE", "PI_LENS_WARM_ATTACH", "NODE_OPTIONS", "PI_CODING_AGENT_DIR", "PI_LENS_HOME", "PILENS_DATA_DIR", "PI_LENS_CONFIG_PATH", "BILLION_CONTEXT_ATTACH", "BILLION_CONTEXT_PROXY", "BILI_CONFIG_FILE"];
       const keys = new Set([...controlled, ...Object.keys(this.options.env).filter(key => key.startsWith("AC_TEAMS_"))]);
       const exports = [...keys].map(key => this.options.env[key] === undefined ? `unset ${key}` : `export ${key}=${quote(this.options.env[key]!)}`);
@@ -54,14 +54,14 @@ export class TerminalAgent extends EventEmitter {
       writeFileSync(script, [...exports,
         "exec " + [...command, ...this.options.args].map(quote).join(" "), ""].join("\n"), { flag: "wx", mode: 0o600 });
       this.files.push(script);
-      // A coordinator killed during this member's last startup can leave its dead pane behind.
+      // A coordinator killed during this teammate's last startup can leave its dead pane behind.
       await tmux(this.socket, ["kill-session", "-t", this.options.id]).catch(() => {});
       const pid = Number(await tmux(this.socket, ["-f", config, "new-session", "-d", "-s", this.options.id,
         "-c", this.options.cwd, "-x", String(process.stdout.columns || 120), "-y", String(process.stdout.rows || 40),
         "-P", "-F", "#{pane_pid}", "--", "/bin/sh", script,
         // Keep a failed startup on screen until finish() reads it; ready() turns this off.
         ";", "set-option", "-w", "-t", this.options.id, "remain-on-exit", "on"]));
-      if (!Number.isSafeInteger(pid) || pid < 1) throw new Error("tmux did not return a native member PID");
+      if (!Number.isSafeInteger(pid) || pid < 1) throw new Error("tmux did not return a native teammate PID");
       this.process.pid = pid;
       this.identity = processIdentity(pid);
       if (!this.identity) throw new Error("Native Pi exited during terminal startup");

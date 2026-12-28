@@ -1,14 +1,16 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { promisify } from "node:util";
 import type { Member } from "../types.ts";
 
 const exec = promisify(execFile);
-/** Pi custom entry in a main session's transcript: which team it belongs to. Holds no secrets. */
+/** Pi custom entry in a main teammate's transcript: which team it belongs to. Holds no secrets. */
 export const teamEntryType = "ac-teams-team";
 export interface TeamEntry { team: string; member: string; left?: boolean }
 export const handoverPrompt = "Your process was restarted during a coordinator handover. Check your last steps and continue your current task.";
 
-/** A main session's environment: no member identity, member role, or member Herdr opt-out. */
+/** A main teammate's environment: no teammate identity, teammate role, or teammate Herdr opt-out. */
 export function mainEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const clean: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) {
@@ -33,10 +35,10 @@ export async function visitMain(member: Pick<Member, "sessionId" | "sessionFile"
   } catch { throw new Error("Could not find or switch to this main in Herdr. Open its tab manually."); }
 }
 
-export interface MainLaunch { id: string; name: string; cwd: string; command: string[]; env: Record<string, string>; socket: string }
+export interface MainLaunch { id: string; name: string; cwd: string; command: string[]; env: Record<string, string>; socket: string; /** Show it under the starting session in Herdr App. */ nest?: boolean }
 /**
- * Opens a main session where the user can switch to it: its own Herdr tab in the workspace for its worktree, or else a
- * tmux session on a socket of its own, so the coordinator owner's tmux kill-server cannot reach it. Returns a user notice.
+ * Opens a main teammate where the user can switch to it: its own Herdr tab in the workspace for its worktree (Herdr TUI),
+ * its own Herdr Core terminal (a tab in Herdr App), or else a tmux session on a socket of its own, so the coordinator owner's tmux kill-server cannot reach it. Returns a user notice.
  */
 export async function launchMain(spec: MainLaunch): Promise<string> {
   if (spec.env.HERDR_ENV === "1") {
@@ -51,6 +53,20 @@ export async function launchMain(spec: MainLaunch): Promise<string> {
     // Herdr types the command into the pane's shell, so each word is quoted for it.
     await exec("herdr", ["pane", "run", pane, spec.command.map(word => `'${word.replaceAll("'", "'\\''")}'`).join(" ")], { env: spec.env, timeout: 10000 });
     return `${spec.name} opened in its own Herdr tab`;
+  }
+  const terminal = spec.env.HC_TERMINAL_ID;
+  if (terminal) {
+    const own = JSON.parse((await exec("hc", ["get", terminal, "--json"], { env: spec.env, timeout: 10000, maxBuffer: 4 * 1024 * 1024 })).stdout) as { cwd?: string; labels?: Record<string, string> };
+    let here = false;
+    try { here = realpathSync(own.cwd ?? "") === spec.cwd; } catch { /* The starter's folder is gone. */ }
+    // Herdr App gives a terminal a tab only when it names a space; a main in another folder gets a space of its own.
+    // shortcut: another folder always gets a new space, upgrade to reuse that folder's space when mains often share an existing worktree.
+    const space = own.labels?.["herdr.space"] && (here ? own.labels["herdr.space"] : `sp${randomUUID().replaceAll("-", "")}`);
+    // Herdr Core names are lower case, at most 32 characters, and unique among live terminals; teammate names are unique only in their team.
+    const terminalName = `${spec.name.toLowerCase().replace(/[^a-z0-9_-]/g, "-").slice(0, 27)}-${randomUUID().slice(0, 4)}`;
+    // It outlives its starter and never types notes into it; Herdr App lists it under the starter until the starter quits.
+    await exec("hc", ["run", "--bg", "--outlive-parent", "--no-notify", ...(spec.nest && here ? [] : ["--no-parent"]), "--name", terminalName, "--cwd", spec.cwd, ...(space ? ["--label", `herdr.space=${space}`] : []), "--", ...spec.command], { env: spec.env, timeout: 10000 });
+    return `${spec.name} opened in its own Herdr terminal`;
   }
   await exec("tmux", ["-S", spec.socket, "new-session", "-d", "-s", spec.id, "-c", spec.cwd, "--", ...spec.command], { env: spec.env, timeout: 10000 });
   return `${spec.name} runs in tmux; attach with: tmux -S ${spec.socket} attach -t ${spec.id}`;

@@ -17,11 +17,11 @@ export function post(state: TeamState, actor: string, args: Pick<MessageArgs, "r
   const taskId = args.task ?? original?.task;
   const task = taskId === undefined ? undefined : state.tasks[taskId];
   requireValue(taskId === undefined || task, "Unknown task");
-  requireValue(args.recipients === undefined || Array.isArray(args.recipients), "Recipients must be unique known member names or IDs");
+  requireValue(args.recipients === undefined || Array.isArray(args.recipients), "Recipients must be unique known teammate names or IDs");
   const members = Object.values(state.members);
-  // Names resolve to durable IDs; a stopped member still receives its post on resume.
+  // Names resolve to durable IDs; a stopped teammate still receives its post on resume.
   const explicit = (args.recipients ?? []).map(recipient => typeof recipient === "string" ? members.find(member => member.id === recipient || member.name === recipient)?.id : undefined);
-  requireValue(new Set(explicit).size === explicit.length && explicit.every((recipient): recipient is string => recipient !== undefined), "Recipients must be unique known member names or IDs");
+  requireValue(new Set(explicit).size === explicit.length && explicit.every((recipient): recipient is string => recipient !== undefined), "Recipients must be unique known teammate names or IDs");
   requireValue(explicit.length > 0 || task || original, "Name recipients, a task, or a post to reply to; posts are never broadcast");
   const seq = (state.messages.at(-1)?.seq ?? 0) + 1;
   const waiters = taskId === undefined ? [] : Object.values(state.members).filter(member => {
@@ -63,7 +63,7 @@ export function message(state: TeamState, actor: string, args: MessageArgs, enve
     for (const task of new Set(tasks)) {
       if ((event === "edited" || !ready.some(message => message.task === task && (event === "message" || message.id === state.tasks[task].outcome))) && !watches.some(watch => watch.task === task && watch.event === event)) watches.push({ task, event });
     }
-    requireValue(watches.length <= 100, "At most 100 task watches per member");
+    requireValue(watches.length <= 100, "At most 100 task watches per teammate");
     return args.action === "wait" ? structuredClone(ready) : { watching: structuredClone(watches), updates: structuredClone(ready) };
   }
   requireValue(args.action === "history" || args.action === "search", "Unknown message action");

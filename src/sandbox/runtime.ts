@@ -19,7 +19,7 @@ interface SandboxOptions {
   warning: (message: string) => void;
 }
 
-/** Owns admission, startup gates, credentials, and cleanup for enforced members. */
+/** Owns admission, startup gates, credentials, and cleanup for enforced teammates. */
 export class SandboxRuntime {
   private sandboxes = new Map<string, { egress: Egress; grants: { path: string; fd: number; dev: number; ino: number }[]; release: (go: boolean) => void; refresh: NodeJS.Timeout; token: string }>();
   private plans = new Map<string, SandboxPlan>();
@@ -48,7 +48,7 @@ export class SandboxRuntime {
   async recover(id: string): Promise<void> {
     const name = this.containerName(id);
     const owner = await docker(["inspect", "--format", '{{index .Config.Labels "ac-teams.store"}}', name]).catch(() => "");
-    if (owner.trim() === this.team.dir) await docker(["rm", "-f", name]).catch(error => this.options.warning(`Cannot remove orphaned member container ${name}: ${String(error)}`));
+    if (owner.trim() === this.team.dir) await docker(["rm", "-f", name]).catch(error => this.options.warning(`Cannot remove orphaned teammate container ${name}: ${String(error)}`));
     rmSync(memberConfigDir(id), { recursive: true, force: true });
   }
 
@@ -69,12 +69,12 @@ export class SandboxRuntime {
     return memberImage(this.options.piVersion ?? JSON.parse(readFileSync(join(packageRoot(command("pi")), "package.json"), "utf8")).version);
   }
   containerName(id: string): string { return `ac-teams-${this.team.id}-${id}`; }
-  /** Prepares a member container whose only outside channels are the coordinator socket and this member's egress proxy. */
+  /** Prepares a teammate container whose only outside channels are the coordinator socket and this teammate's egress proxy. */
   async prepare(id: string, access: Access, cwd: string, provider: string, model: string, args: string[], identity: Record<string, string>, sessionDir: string) {
     const credentials = this.options.credentials, route = providerRoutes[provider];
     if (!credentials || !route) throw new Error(`Enforced access supports only ${Object.keys(providerRoutes).join("/")} models with Main's Pi login`);
     const first = await credentials(provider, model); // Fails closed for unsupported providers before anything starts.
-    // A resume reuses the member ID, so the previous run's cleanup must finish before its files are recreated.
+    // A resume reuses the teammate ID, so the previous run's cleanup must finish before its files are recreated.
     await this.releasing.get(id);
     const home = homedir(), agentDir = resolve(process.env.PI_CODING_AGENT_DIR ?? join(home, ".pi", "agent"));
     const dir = memberConfigDir(id);
@@ -87,13 +87,13 @@ export class SandboxRuntime {
     // Only the selected provider's current access token: no refresh token and no other providers. The parent refreshes it.
     const auth = (credential: { token: string; expires: number }) => ({ [provider]: { type: "oauth", access: credential.token, refresh: "", expires: credential.expires } });
     write("auth.json", auth(first));
-    // Only trust decisions for the member's cwd and its ancestors; the full file lists every trusted project.
+    // Only trust decisions for the teammate's cwd and its ancestors; the full file lists every trusted project.
     write("trust.json", Object.fromEntries(Object.entries(read("trust.json")).filter(([path]) => cwd === path || cwd.startsWith(path.endsWith("/") ? path : path + "/"))));
     // pi-web-access ignores proxy environment variables but honours its own proxy setting. The container has no DNS,
     // so it must leave address checks to the proxy, which refuses private and host addresses itself.
     const proxy = `http://127.0.0.1:${egressPort}`, search = read("web-search.json");
     write("web-search.json", { ...search, proxy, ssrf: { ...(search.ssrf as object | undefined), trustEnvProxy: true } });
-    // The image's Pi runs members; a test command is mounted from its own package instead.
+    // The image's Pi runs teammates; a test command is mounted from its own package instead.
     const custom = this.options.command ?? process.env.AC_TEAMS_PI;
     const pi = custom ? command(custom) : "pi";
     const env: Record<string, string> = { PATH: "/usr/local/bin:/usr/bin:/bin", HOME: home, TMPDIR: "/tmp", PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0", ...identity,
@@ -102,15 +102,15 @@ export class SandboxRuntime {
       BILI_UPSTREAM_PROXY: proxy };
     for (const key of ["USER", "LANG", "LC_ALL", "TERM", "COLORTERM"]) if (process.env[key]) env[key] = process.env[key]!;
     const launch = join(dir, "launch.json");
-    // The bridge waits on this before running any member code; it opens only after the mounts are verified.
+    // The bridge waits on this before running any teammate code; it opens only after the mounts are verified.
     let release!: (go: boolean) => void;
     const gate = new Promise<boolean>(resolve => { release = resolve; });
     const egress = await Egress.open(join(this.team.dir, `e-${id}.sock`), access.network, { host: new URL(route.baseUrl).hostname, port: 443 }, gate);
-    // Rewrites in place (same inode), because the file is bind-mounted; the member never sees the refresh token.
+    // Rewrites in place (same inode), because the file is bind-mounted; the teammate never sees the refresh token.
     const refresh = setInterval(() => void credentials(provider, model).then(next => {
       const current = this.sandboxes.get(id);
       if (current && next.token !== current.token) { writeFileSync(join(dir, "auth.json"), JSON.stringify(auth(next), null, 2) + "\n"); current.token = next.token; }
-    }, () => this.options.warning(`Member ${id}: provider credential refresh failed`)), this.options.refreshMs ?? 60000);
+    }, () => this.options.warning(`Teammate ${id}: provider credential refresh failed`)), this.options.refreshMs ?? 60000);
     refresh.unref();
     const entry = { egress, grants: [] as { path: string; fd: number; dev: number; ino: number }[], release, refresh, token: first.token };
     this.sandboxes.set(id, entry);
@@ -133,15 +133,15 @@ export class SandboxRuntime {
     await docker(["rm", "-f", plan.name]).catch(() => {});
     const created = (await docker(dockerCreateArgs(plan))).trim();
     // Register first, then check. Grants are identity-checked at start, but runtime, transcript, and socket mounts are
-    // not, so none may sit strictly inside another live member's writable grant, and no writable grant may strictly
-    // contain another member's such mounts, across all teams.
+    // not, so none may sit strictly inside another live teammate's writable grant, and no writable grant may strictly
+    // contain another teammate's such mounts, across all teams.
     const others = (await docker(["ps", "-aq", "--no-trunc", "--filter", "label=ac-teams.member", ...["created", "running", "paused", "restarting"].flatMap(state => ["--filter", `status=${state}`])])).trim().split("\n").filter(other => other && other !== created);
     const sets = others.length ? (JSON.parse(await docker(["inspect", ...others])) as { Mounts?: { Type: string; Source: string; RW: boolean }[]; Config: { Labels?: Record<string, string> } }[])
       .map(container => mountSet((container.Mounts ?? []).filter(mount => mount.Type === "bind").map(mount => ({ source: mount.Source, rw: mount.RW })), JSON.parse(container.Config.Labels?.["ac-teams.grants"] ?? "[]"))) : [];
     assertStableGrants(mountSet(sandboxMounts(plan).map(mount => ({ source: mount.source, rw: !mount.readonly })), [...access.read, ...access.write]), sets);
     // Admission across every coordinator on this host: count after creating, so concurrent launches cannot both slip under the cap.
     const admitted = (await docker(["ps", "-aq", "--filter", "label=ac-teams.member", "--filter", "status=created", "--filter", "status=running"])).trim().split("\n").filter(Boolean).length;
-    if (admitted > maxSandboxed()) throw new Error(`At most ${maxSandboxed()} enforced members can run at once on this host`);
+    if (admitted > maxSandboxed()) throw new Error(`At most ${maxSandboxed()} enforced teammates can run at once on this host`);
     await this.verifyContainer(id, false);
     await this.options.beforeStart?.(id);
     return { cwd, command: "docker", args: ["start", "--attach", "--interactive", plan.name], env: { ...process.env } };
@@ -151,10 +151,10 @@ export class SandboxRuntime {
     const plan = this.plans.get(id)!;
     const [inspect] = JSON.parse(await docker(["inspect", plan.name]));
     const problems = containerProblems(inspect, plan, started);
-    if (problems.length) throw new Error(`Member container failed policy checks: ${problems.join("; ")}`);
+    if (problems.length) throw new Error(`Teammate container failed policy checks: ${problems.join("; ")}`);
   }
   /**
-   * After start, before any member code runs: each grant mounted in the container must be the directory held open
+   * After start, before any teammate code runs: each grant mounted in the container must be the directory held open
    * before creation. Docker resolves bind sources at start, so this is what pins grants against symlink swaps.
    */
   async start(id: string): Promise<void> {
@@ -162,10 +162,10 @@ export class SandboxRuntime {
     try {
       let pid = 0;
       for (const end = Date.now() + 30000; !pid; await new Promise(done => setTimeout(done, 100))) {
-        if (Date.now() > end) throw new Error("Member container did not start");
+        if (Date.now() > end) throw new Error("Teammate container did not start");
         const [inspect] = JSON.parse(await docker(["inspect", plan.name]));
         if (inspect?.State?.Running) pid = inspect.State.Pid;
-        else if (inspect?.State?.Status === "exited") throw new Error("Member container exited before release");
+        else if (inspect?.State?.Status === "exited") throw new Error("Teammate container exited before release");
       }
       await this.verifyContainer(id, true);
       for (const grant of sandbox.grants) {
@@ -185,9 +185,9 @@ export class SandboxRuntime {
       for (const grant of sandbox.grants) closeSync(grant.fd);
       sandbox.grants = [];
     }
-    if (plan) await docker(["rm", "-f", plan.name]).catch(error => this.options.warning(`Cannot remove member container ${plan.name}: ${String(error)}`));
+    if (plan) await docker(["rm", "-f", plan.name]).catch(error => this.options.warning(`Cannot remove teammate container ${plan.name}: ${String(error)}`));
     await sandbox?.egress.close();
-    // The member's files hold its coordinator token and provider access token.
+    // The teammate's files hold its coordinator token and provider access token.
     rmSync(memberConfigDir(id), { recursive: true, force: true });
   }
 }

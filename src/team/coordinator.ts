@@ -51,13 +51,13 @@ export class Coordinator {
   private idleSweep?: NodeJS.Timeout;
 
   private options: CoordinatorOptions;
-  /** The main session hosting this coordinator. */
+  /** The main teammate hosting this coordinator. */
   readonly self: string;
   private constructor(options: CoordinatorOptions) {
     this.options = options;
     this.self = options.self ?? "root";
     const root: Member = { id: "root", role: "main", depth: 0, token: randomUUID(), cwd: options.cwd, status: "idle", notified: 0, sessionId: options.id, sessionFile: options.sessionFile, model: options.model, thinking: options.thinking };
-    const initial: TeamState = { version: 5, id: options.id, key: randomUUID(), limit: options.limit, depth: options.depth, members: { root }, tasks: {}, messages: [] };
+    const initial: TeamState = { version: 6, id: options.id, key: randomUUID(), limit: options.limit, depth: options.depth, members: { root }, tasks: {}, messages: [] };
     this.store = new Store(initial, options.home);
     this.socketPath = join(this.store.dir, "coordinator.sock");
     this.sandboxRuntime = new SandboxRuntime({ id: this.store.state.id, dir: this.store.dir, socketPath: this.socketPath }, options);
@@ -77,6 +77,7 @@ export class Coordinator {
       event: (id, event) => this.activity.record(id, event),
       started: (id, agent) => this.attachAgent(id, agent),
       resumeMain: id => this.sessions.resumeMain(id),
+      launchMain: (actor, args) => this.sessions.launch(actor, args),
       cleaning: id => this.cleaning.has(id),
     });
   }
@@ -85,27 +86,27 @@ export class Coordinator {
     try {
       for (const member of Object.values(coordinator.store.state.members)) {
         if (!isMain(member) && isLive(member) && member.pid && processAlive(member.pid, member.identity)) {
-          throw new Error(`Previous member ${member.id} is still live or uncertain; stop it explicitly before recovery`);
+          throw new Error(`Previous teammate ${member.id} is still live or uncertain; stop it explicitly before recovery`);
         }
       }
       coordinator.store.update(state => {
         state.limit = options.limit; state.depth = options.depth;
         if (options.join) addMain(state, coordinator.self, options.sessionId ?? options.id, options.sessionFile, options.cwd);
         const self = state.members[coordinator.self];
-        if (!isMain(self)) throw new Error("This session is not a main session of the team");
+        if (!isMain(self)) throw new Error("This session is not a main teammate of the team");
         self.status = "idle"; delete self.error;
         self.sessionFile = options.sessionFile ?? self.sessionFile;
         self.model = options.model;
         self.thinking = options.thinking;
         for (const member of Object.values(state.members)) {
           delete member.needsInput;
-          // Other main sessions reconnect as clients; until then they are not running here.
+          // Other main teammates reconnect as clients; until then they are not running here.
           if (member.id !== coordinator.self && isLive(member)) member.status = "interrupted";
         }
       });
-      // A promotion cut short by a crash: return the member to where it started.
+      // A promotion cut short by a crash: return the teammate to where it started.
       for (const member of Object.values(coordinator.store.state.members)) if (member.promotion) coordinator.sessions.rollback(member.id, "Promotion was interrupted");
-      // Owner lock held and no member process alive: containers left by a killed coordinator are orphans of this store.
+      // Owner lock held and no teammate process alive: containers left by a killed coordinator are orphans of this store.
       for (const member of Object.values(coordinator.store.state.members)) if (member.access) {
         await coordinator.sandboxRuntime.recover(member.id);
       }
@@ -131,20 +132,20 @@ export class Coordinator {
     if (!this.options.interactive) throw new Error("User team actions require an interactive root");
     const resume = async (id: string) => {
       const member = this.store.state.members[id];
-      if (!member) throw new Error("Unknown member ID");
-      if (member.status === "stopping") throw new Error("Member is stopping; retry after it stops");
+      if (!member) throw new Error("Unknown teammate ID");
+      if (member.status === "stopping") throw new Error("Teammate is stopping; retry after it stops");
       if (isLive(member)) return;
       const launch = this.launcher.run(this.self, { action: "resume", id, brief: "Resume the native session without replaying work.", model: member.model ?? args.model, thinking: member.thinking ?? args.thinking }, false);
       this.operations.add(launch);
       try { await launch; } finally { this.operations.delete(launch); }
     };
     if (args.action === "resume") {
-      if (!args.id) throw new Error("A member ID is required");
+      if (!args.id) throw new Error("A teammate ID is required");
       await resume(args.id); return `Resumed ${args.id}`;
     }
-    // Promoting and leaving change authority, so only the user, from a main session's TUI, can do them.
+    // Promoting and leaving change authority, so only the user, from a main teammate's TUI, can do them.
     if (args.action === "promote" || args.action === "leave") {
-      if (!isMain(this.store.state.members[actor])) throw new Error("Only a main session can promote members or leave the team");
+      if (!isMain(this.store.state.members[actor])) throw new Error("Only a main teammate can promote teammates or leave the team");
       const run = args.action === "promote" ? this.sessions.promote(args.id ?? "", args.confirmed === true) : Promise.resolve(this.sessions.leave(actor));
       this.operations.add(run);
       try { return await run; } finally { this.operations.delete(run); }
@@ -168,34 +169,30 @@ export class Coordinator {
     return `${fallback}Sent to ${isMain(this.store.state.members[recipient]) ? memberName(this.store.state.members[recipient]) : recipient} · message ${message.seq}`;
   }
   sandboxStatus(): SandboxStatus { return this.sandboxRuntime.status(); }
-  /** Live members this coordinator runs; main sessions run in their own terminals and never count. */
+  /** Live teammates this coordinator runs; main teammates run in their own terminals and never count. */
   live(): Member[] { return Object.values(this.store.state.members).filter(member => !isMain(member) && isLive(member)); }
   recordEvent(actor: string, value: unknown): void { this.activity.record(actor, value); }
   ack(id: string, through: number): void { this.protocol.ack(id, through); }
   async handle(actor: string, operation: string, args: unknown, authorizedLimit = false): Promise<unknown> {
     if (this.closed) throw new Error("Team is stopping");
     const member = this.store.state.members[actor];
-    if (!member || !isLive(member)) throw new Error("Member is not active");
+    if (!member || !isLive(member)) throw new Error("Teammate is not active");
     validate(operation, args);
     if (operation === "event") return this.activity.record(actor, args);
     if (operation === "ui") {
       if (this.reloading) throw new Error("Team reload is preparing; cancel it before changing the team");
-      // User actions can resume any member as Main, so sandboxed members cannot send them.
-      if (member.access) throw new Error("Sandboxed members cannot send user team actions; use Main");
+      // User actions can resume any teammate as Main, so sandboxed teammates cannot send them.
+      if (member.access) throw new Error("Sandboxed teammates cannot send user team actions; use Main");
       return this.userAction(actor, args as UserAction);
     }
     if (operation === "task" || operation === "message") {
       const last = this.store.state.messages.at(-1)?.seq ?? 0;
       const direct = operation === "message" && (args as MessageArgs).action === "send" ? (args as MessageArgs).recipients ?? [] : [];
       const result = operation === "task" ? this.store.task(actor, args as TaskArgs) : this.store.message(actor, args as MessageArgs);
-      if (operation === "message" && (args as MessageArgs).action === "wait" && Array.isArray(result) && !result.length) {
-        this.store.update(next => { next.members[actor].attention = "waiting"; });
-        this.activity.publish();
-      }
       for (const message of this.store.state.messages.filter(message => message.seq > last)) for (const id of message.recipients) {
         this.protocol.notify(id);
         const member = this.store.state.members[id];
-        // Only direct messages, replies to its own post, and posts that trigger its watches wake a stopped member.
+        // Only direct messages, replies to its own post, and posts that trigger its watches wake a stopped teammate.
         const replied = message.replyTo !== undefined && this.store.state.messages.find(original => original.id === message.replyTo)?.from === id;
         const watched = member?.watches?.some(watch => watch.task === message.task && (watch.seq === message.seq || (watch.event === "edited" && message.kind === "edited")));
         if (member && !isMain(member) && member.status === "stopped" && (direct.includes(id) || direct.includes(member.name ?? "") || replied || watched)) this.wake(id, actor);
@@ -208,27 +205,27 @@ export class Coordinator {
     const state = this.store.state;
     if (args.action === "list") return { team: state.id, limit: state.limit, depth: state.depth, sandbox: this.sandboxStatus(), resources: this.launcher.resources(), lastMessage: state.messages.at(-1)?.seq ?? 0, members: Object.values(state.members).map(member => this.launcher.view(member)) };
     if (args.action === "limits") {
-      if (!isMain(state.members[actor])) throw new Error("Only a main session can change team limits");
+      if (!isMain(state.members[actor])) throw new Error("Only a main teammate can change team limits");
       if ((args.limit ?? state.limit) > 10 && !authorizedLimit) throw new Error("A ceiling above 10 requires explicit user confirmation or --teams-limit");
       this.store.update(next => { next.limit = args.limit ?? next.limit; next.depth = args.depth ?? next.depth; });
       return { limit: this.store.state.limit, depth: this.store.state.depth, sandbox: this.sandboxStatus(), resources: this.launcher.resources() };
     }
     if (args.action === "launch" || args.action === "resume") {
-      if (this.reloading) throw new Error("Team reload is preparing; cancel it before launching members");
+      if (this.reloading) throw new Error("Team reload is preparing; cancel it before launching teammates");
       const launch = this.launcher.run(actor, args);
       this.operations.add(launch);
       try { return await launch; } finally { this.operations.delete(launch); }
     }
-    if (!args.id) throw new Error(`team_agent ${args.action} requires id, the member ID`);
+    if (!args.id) throw new Error(`team_agent ${args.action} requires id, the teammate ID`);
     const member = state.members[args.id];
-    if (!member) throw new Error("Unknown member ID");
+    if (!member) throw new Error("Unknown teammate ID");
     if (args.action === "status") return this.launcher.view(member);
-    if (!canControl(state, actor, member.id)) throw new Error("Only a main session or a member's ancestor can stop or clean it up");
+    if (!canControl(state, actor, member.id)) throw new Error("Only a main teammate or a teammate's ancestor can stop or clean it up");
     if (args.action === "cleanup") {
-      if (state.members[actor].access) throw new Error("Sandboxed members cannot remove worktrees");
-      if (isLive(member)) throw new Error("Stop the member before worktree cleanup");
-      if (!member.worktree) throw new Error("Member has no worktree");
-      if (this.cleaning.has(member.id)) throw new Error("Member cleanup is already running");
+      if (state.members[actor].access) throw new Error("Sandboxed teammates cannot remove worktrees");
+      if (isLive(member)) throw new Error("Stop the teammate before worktree cleanup");
+      if (!member.worktree) throw new Error("Teammate has no worktree");
+      if (this.cleaning.has(member.id)) throw new Error("Teammate cleanup is already running");
       this.cleaning.add(member.id);
       const worktree = member.worktree;
       const cleanup = (async () => {
@@ -245,8 +242,8 @@ export class Coordinator {
   }
   private attachAgent(id: string, agent: RpcAgent | TerminalAgent): void {
       this.agents.set(id, agent);
-      agent.on("failure", error => this.options.warning(`Member ${id}: ${(error as Error).message}`));
-      agent.on("forced", signal => this.options.warning(`Member ${id} required ${signal}`));
+      agent.on("failure", error => this.options.warning(`Teammate ${id}: ${(error as Error).message}`));
+      agent.on("forced", signal => this.options.warning(`Teammate ${id} required ${signal}`));
       agent.on("event", event => {
         if (this.closed) return;
         if (event.type === "agent_start" || event.type === "agent_settled") this.activity.record(id, { type: event.type });
@@ -269,18 +266,18 @@ export class Coordinator {
         if (member.status === "interrupted") {
           const parent = member.parent && this.store.state.members[member.parent];
           const recipient = parent && isLive(parent) && parent.status !== "stopping" ? parent.id : this.self;
-          this.store.message(id, { action: "send", recipients: [recipient], summary: `Member ${memberName(member)} (${id}) exited unexpectedly. Its work may be incomplete; inspect its status and resume or reassign as needed.` });
+          this.store.message(id, { action: "send", recipients: [recipient], summary: `Teammate ${memberName(member)} (${id}) exited unexpectedly. Its work may be incomplete; inspect its status and resume or reassign as needed.` });
           this.protocol.notify(recipient);
         }
-        // A promoted member keeps its descendants.
+        // A promoted teammate keeps its descendants.
         if (!this.store.state.members[id].promotion) void this.stopDescendants(id).catch(error => this.options.warning(String(error)));
       });
   }
-  /** Tells the parent a member went idle; it may stop it, and a direct message or watched-task post wakes it. */
+  /** Tells the parent a sub teammate went idle; it may stop it, and a direct message or watched-task post wakes it. */
   private settled(id: string): void {
     this.idleSince.set(id, Date.now());
     const state = this.store.state, member = state.members[id];
-    // Stopping a member stops its descendants, so a member with live children is not done.
+    // Stopping a teammate stops its descendants, so a teammate with live children is not done.
     if (this.live().some(other => other.parent === id)) return;
     const parent = member.parent && state.members[member.parent];
     const recipient = parent && isLive(parent) && parent.status !== "stopping" ? parent.id : this.self;
@@ -289,7 +286,7 @@ export class Coordinator {
     this.store.message(id, { action: "send", recipients: [recipient], summary: `${memberName(member)} (${id}) is idle and ${waiting}. Stop it with team_agent stop id=${id} unless you will send it more work within a couple of minutes. A direct message, or a post on a task it watches, resumes it.` });
     this.protocol.notify(recipient);
   }
-  /** Failsafe for idle members nobody stopped; a direct message or watched-task post resumes them. */
+  /** Failsafe for idle sub teammates nobody stopped; a direct message or watched-task post resumes them. */
   private sweepIdle(idleStopMs: number): void {
     if (this.closed || this.reloading) return;
     const now = Date.now(), live = this.live();
@@ -310,14 +307,14 @@ export class Coordinator {
     if (this.closed || this.reloading || !member.model || !member.sessionFile) return;
     const run = this.launcher.run(this.self, { action: "resume", id, brief: "Resume the native session without replaying work.", model: member.model, thinking: member.thinking }, false).catch(error => {
       if (this.closed || sender === id) return;
-      // Posts are permanent team history, so startup output stays on the member record.
+      // Posts are permanent team history, so startup output stays on the teammate record.
       this.store.message(id, { action: "send", recipients: [sender], summary: `${memberName(member)} (${id}) is stopped and could not resume (${(error instanceof Error ? error.message : String(error)).split("\n")[0]}). Your post waits until it is resumed.` });
       this.protocol.notify(sender);
     });
     this.operations.add(run);
     void run.finally(() => this.operations.delete(run));
   }
-  /** Restores members a previous owner stopped to the state it recorded. */
+  /** Restores teammates a previous owner stopped to the state it recorded. */
   private async resumePass(): Promise<void> {
     for (const member of Object.values(this.store.state.members)) {
       const state = member.handover;
@@ -343,13 +340,13 @@ export class Coordinator {
     this.store.update(next => { next.members[id].status = "stopping"; delete next.members[id].needsInput; });
     this.activity.publish();
     const agent = this.agents.get(id);
-    // A stopped member's container and credential files are gone before stop returns.
+    // A stopped teammate's container and credential files are gone before stop returns.
     if (agent) { await agent.stop(); await this.releasing.get(id); }
     else if (member.pid && processAlive(member.pid, member.identity)) throw new Error("No owned transport for live process; refusing to kill by PID");
     this.store.update(next => { next.members[id].status = "stopped"; });
   }
   async stopTree(id: string): Promise<void> { await this.stopDescendants(id); await this.stopOne(id); }
-  /** Prepare without interrupting tools; each member acknowledges only once its run has settled. */
+  /** Prepare without interrupting tools; each teammate acknowledges only once its run has settled. */
   async prepareReload(signal: AbortSignal, selfReady: () => boolean): Promise<void> {
     if (this.reloading) throw new Error("Team reload is already preparing");
     this.reloading = true;
@@ -413,7 +410,7 @@ export class Coordinator {
     this.closed = true;
     clearInterval(this.idleSweep);
     this.protocol.cancelNotices();
-    // The next owner's resume pass restores each member to the state recorded here.
+    // The next owner's resume pass restores each teammate to the state recorded here.
     this.store.update(state => {
       for (const member of Object.values(state.members)) if (!isMain(member) && isLive(member) && member.status !== "stopping") {
         member.handover = member.needsInput ? "input" : member.status === "idle" ? "idle" : "busy";

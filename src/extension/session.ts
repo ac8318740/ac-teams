@@ -40,7 +40,7 @@ export function createSession(pi: ExtensionAPI, extension: string, loadedPaths: 
   let inputCount = 0;
   let reloadCommand = false;
   const reloadPause = createReloadPause(pi, () => inputCount > 0);
-  /** This main session's team, from its transcript's team entry; a session with no entry leads its own team as "root". */
+  /** This main teammate's team, from its transcript's team entry; a session with no entry leads its own team as "root". */
   let team: TeamEntry | undefined;
   /** Why team tools are off in this session, if they are. */
   let disabled: string | undefined;
@@ -78,7 +78,7 @@ export function createSession(pi: ExtensionAPI, extension: string, loadedPaths: 
     team = entry;
     pi.appendEntry(teamEntryType, entry);
   }
-  /** Runs a native command sent by the coordinator: members get these from their parent, main sessions from other mains. */
+  /** Runs a native command sent by the coordinator: teammates get these from their parent, main teammates from other mains. */
   function onCommand(ctx: ExtensionContext, link: Connection) {
     return (command: { id: string; command: string; args: Record<string, unknown> }) => {
       void (async () => {
@@ -97,7 +97,7 @@ export function createSession(pi: ExtensionAPI, extension: string, loadedPaths: 
           else if (command.command === "cancel_reload") reloadPause.cancel(ctx);
           else if (command.command === "shutdown_reload") {
             data = reloadPause.state(ctx);
-            if (!(data as { ready: boolean }).ready) throw new Error("Member is no longer ready for reload; no shutdown requested");
+            if (!(data as { ready: boolean }).ready) throw new Error("Teammate is no longer ready for reload; no shutdown requested");
           } else if (command.command === "abort") ctx.abort();
           else if (command.command !== "shutdown") throw new Error("Unsupported native command");
         } catch (failure) { error = String(failure).slice(0, 2000); }
@@ -105,7 +105,7 @@ export function createSession(pi: ExtensionAPI, extension: string, loadedPaths: 
         catch { return; }
         if ((command.command === "shutdown" || command.command === "shutdown_reload") && !error) {
           if (command.command === "shutdown_reload" && !reloadPause.state(ctx).ready) {
-            warn("New input arrived before shutdown; this member was left running");
+            warn("New input arrived before shutdown; this teammate was left running");
             return;
           }
           exiting = true;
@@ -114,12 +114,12 @@ export function createSession(pi: ExtensionAPI, extension: string, loadedPaths: 
       })();
     };
   }
-  /** Connects to a running coordinator as a main-session client; false when none is listening. */
+  /** Connects to a running coordinator as a main-teammate client; false when none is listening. */
   async function connectMain(ctx: ExtensionContext): Promise<boolean> {
     const dir = join(teamsHome(), teamId(ctx)), socket = join(dir, "coordinator.sock");
     if (!existsSync(socket)) return false;
     const record = readState(dir).members[memberId()];
-    if (!isMain(record)) throw new Error("This session is no longer a main session of its team; use /teams join");
+    if (!isMain(record)) throw new Error("This session is no longer a main teammate of its team; use /teams join");
     const link = new Connection(socket, record.id, record.token);
     try { await link.open(); } catch { return false; }
     link.on("notice", (through, messages) => notify(through, messages));
@@ -138,7 +138,7 @@ export function createSession(pi: ExtensionAPI, extension: string, loadedPaths: 
     if (!team) remember({ team: teamId(ctx), member: record.id });
     return true;
   }
-  /** The coordinator owner went away: one main session takes the owner lock, the rest reconnect to it. */
+  /** The coordinator owner went away: one main teammate takes the owner lock, the rest reconnect to it. */
   async function takeover(ctx: ExtensionContext) {
     warn("The team coordinator stopped; taking over or reconnecting");
     for (let attempt = 0; attempt < 40 && !exiting; attempt++) {
@@ -164,7 +164,7 @@ export function createSession(pi: ExtensionAPI, extension: string, loadedPaths: 
       if (await connectMain(ctx)) return;
       try { await root(ctx); }
       catch (error) {
-        // Another main session won the owner lock first; join it as a client.
+        // Another main teammate won the owner lock first; join it as a client.
         if (String(error).includes("live owner lock") && await connectMain(ctx)) return;
         throw error;
       }
@@ -189,7 +189,7 @@ export function createSession(pi: ExtensionAPI, extension: string, loadedPaths: 
         const auth = await registry.getApiKeyAndHeaders(model);
         if (!auth.ok) throw new Error(auth.error);
         if (!auth.apiKey || auth.baseUrl || Object.keys(auth.headers ?? {}).length || Object.keys(auth.env ?? {}).length) throw new Error(`Unsupported credential shape for ${provider}`);
-        // The member gets the token's real expiry; an unknown expiry is kept short so the parent's rewrite stays ahead of it.
+        // The teammate gets the token's real expiry; an unknown expiry is kept short so the parent's rewrite stays ahead of it.
         const stored = readStoredCredential(provider) as { type?: string; access?: string; expires?: number } | undefined;
         const expires = stored?.type === "oauth" && stored.access === auth.apiKey && typeof stored.expires === "number" ? stored.expires : Date.now() + 10 * 60000;
         return { token: auth.apiKey, expires };
@@ -217,11 +217,11 @@ export function createSession(pi: ExtensionAPI, extension: string, loadedPaths: 
       args = agent;
     }
     await link(ctx);
-    // shortcut: client main sessions cannot approve a ceiling above 10, only the owner can; add a confirmation relay if needed.
+    // shortcut: client main teammates cannot approve a ceiling above 10, only the owner can; add a confirmation relay if needed.
     if (connection) return connection.request(operation, args);
     let authorized = false;
     if (operation === "agent" && (args as AgentArgs).action === "limits" && ((args as AgentArgs).limit ?? 0) > 10) {
-      if (!ctx.hasUI || !await ctx.ui.confirm("Raise team ceiling?", `Allow up to ${(args as AgentArgs).limit} live Pi members, including idle members? This increases possible model costs.`)) throw new Error("Ceiling increase was not explicitly approved");
+      if (!ctx.hasUI || !await ctx.ui.confirm("Raise team ceiling?", `Allow up to ${(args as AgentArgs).limit} live Pi sub teammates, including idle ones? This increases possible model costs.`)) throw new Error("Ceiling increase was not explicitly approved");
       authorized = true;
     }
     return coordinator!.handle(coordinator!.self, operation, args, authorized);
@@ -238,7 +238,7 @@ export function createSession(pi: ExtensionAPI, extension: string, loadedPaths: 
     opening = undefined;
     linkedSession = undefined;
   }
-  /** A resumed main session reconnects to its team, or offers to run the coordinator and resume the team's members. */
+  /** A resumed main teammate reconnects to its team, or offers to run the coordinator and resume the team's teammates. */
   async function rejoin(ctx: ExtensionContext, automatic = false) {
     try {
       if (await connectMain(ctx)) return;
@@ -246,13 +246,13 @@ export function createSession(pi: ExtensionAPI, extension: string, loadedPaths: 
       if (!existsSync(join(dir, "state.json"))) return;
       const state = readState(dir);
       if (!isMain(state.members[memberId()])) {
-        disable("This session is no longer a main session of its team; use /teams join");
+        disable("This session is no longer a main teammate of its team; use /teams join");
         return;
       }
       if (automatic) { await link(ctx); return; }
       const others = Object.values(state.members).filter(member => member.id !== memberId() && member.role);
       if (!ctx.hasUI || !others.length) return;
-      if (await ctx.ui.confirm("Run the team coordinator?", `This is a main session of a team with ${others.length} other member(s), and no coordinator is running. Run it here and resume the members that were working?`)) await link(ctx);
+      if (await ctx.ui.confirm("Run the team coordinator?", `This is a main teammate of a team with ${others.length} other teammate(s), and no coordinator is running. Run it here and resume the teammates that were working?`)) await link(ctx);
       else disable("You declined to run the team coordinator; team tools are off in this session. Resume the session again to take over.");
     } catch (error) { warn(cleanText(String(error))); }
   }
@@ -260,13 +260,13 @@ export function createSession(pi: ExtensionAPI, extension: string, loadedPaths: 
     try { return (await promisify(execFile)("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"], { timeout: 5000 })).stdout.trim(); }
     catch { return cwd; }
   }
-  /** /teams join [team-id]: adds this session to another team in the same project as a main session. */
+  /** /teams join [team-id]: adds this session to another team in the same project as a main teammate. */
   async function joinTeam(ctx: ExtensionContext, id?: string) {
-    if (child) throw new Error("A member cannot join another team");
+    if (child) throw new Error("A sub teammate cannot join another team");
     if (!id && !ctx.hasUI) throw new Error("/teams join requires an interactive session or an explicit team ID");
     const sessionId = ctx.sessionManager.getSessionId(), home = teamsHome();
     const current = existsSync(join(home, teamId(ctx), "state.json")) ? readState(join(home, teamId(ctx))) : undefined;
-    if (current && Object.values(current.members).some(member => member.id !== memberId() && member.role)) throw new Error("This session is already in a team with other members; use /teams leave first");
+    if (current && Object.values(current.members).some(member => member.id !== memberId() && member.role)) throw new Error("This session is already in a team with other teammates; use /teams leave first");
     const repo = await repository(ctx.cwd), teams: TeamState[] = [];
     for (const name of existsSync(home) ? readdirSync(home) : []) {
       try {
@@ -281,7 +281,7 @@ export function createSession(pi: ExtensionAPI, extension: string, loadedPaths: 
     }
     const describe = (state: TeamState) => {
       const members = Object.values(state.members);
-      return `${members.filter(isMain).map(memberName).join(", ")} · ${members.filter(member => member.role === "member").length} member(s) · ${Object.values(state.tasks).filter(task => task.status !== "done").length} open task(s) · ${state.id.slice(0, 8)}`;
+      return `${members.filter(isMain).map(memberName).join(", ")} · ${members.filter(member => member.role === "sub").length} sub teammate(s) · ${Object.values(state.tasks).filter(task => task.status !== "done").length} open task(s) · ${state.id.slice(0, 8)}`;
     };
     const labels = teams.map(describe);
     const chosen = id ? teams.find(state => state.id === id) : teams[labels.indexOf(await ctx.ui.select("Join which team?", labels) ?? "")];
@@ -309,14 +309,14 @@ export function createSession(pi: ExtensionAPI, extension: string, loadedPaths: 
     const open = Object.values(state.tasks).filter(task => task.status !== "done");
     const recent = state.messages.slice(-5);
     pi.sendMessage({ customType: "ac-teams", display: true, details: { team: state.id, member: team!.member, joined: { team: state.id, member: team!.member, sessionId }, through: state.messages.at(-1)?.seq ?? 0, messages: recent }, content: [
-      `Joined team ${state.id} as ${name(team!.member)}, a main session.`,
+      `Joined team ${state.id} as ${name(team!.member)}, a main teammate.`,
       open.length ? `Open tasks:\n${open.map(task => `- ${taskName(task)} (${task.status}, ${name(task.owner)})`).join("\n")}` : "No open tasks.",
       recent.length ? `Recent messages:\n${recent.map(message => `- ${name(message.from)}: ${message.summary.split("\n")[0].slice(0, 200)}`).join("\n")}` : "No messages yet.",
     ].join("\n\n") }, { triggerTurn: false });
   }
-  /** /teams leave: hands this session's work back and drops its main-session role. */
+  /** /teams leave: hands this session's work back and drops its main-teammate role. */
   async function leaveTeam(ctx: ExtensionContext) {
-    if (child) throw new Error("A member cannot leave its team; its parent stops it");
+    if (child) throw new Error("A sub teammate cannot leave its team; its parent stops it");
     await link(ctx);
     const left = { team: teamId(ctx), member: memberId(), left: true };
     const result = connection ? await connection.request("ui", { action: "leave" }) : await coordinator!.handle(coordinator!.self, "ui", { action: "leave" });
@@ -329,7 +329,7 @@ export function createSession(pi: ExtensionAPI, extension: string, loadedPaths: 
   }
   /** Explicitly requested refresh; ordinary /reload retains its normal recovery prompt. */
   async function reload(ctx: ExtensionCommandContext) {
-    if (!child && connection) throw new Error("Run /teams reload in the main session hosting the coordinator");
+    if (!child && connection) throw new Error("Run /teams reload in the main teammate hosting the coordinator");
     if (await handover(ctx, "reload")) await ctx.reload();
   }
   /**
@@ -340,7 +340,7 @@ export function createSession(pi: ExtensionAPI, extension: string, loadedPaths: 
     if (child) throw new Error("A teammate cannot restart itself; its parent owns its process");
     if (!await handover(ctx, "restart")) throw new Error("Team restart preparation was cancelled or failed");
   }
-  /** Pauses members and this session at a turn boundary and records the rejoin intent; false after notifying a cancel or failure. */
+  /** Pauses teammates and this session at a turn boundary and records the rejoin intent; false after notifying a cancel or failure. */
   async function handover(ctx: ExtensionContext, action: "reload" | "restart"): Promise<boolean> {
     if (reloadCommand) throw new Error("Team reload is already preparing");
     reloadCommand = true;
@@ -387,7 +387,7 @@ export function createSession(pi: ExtensionAPI, extension: string, loadedPaths: 
       link.on("attention", receiveAttention);
       link.on("disconnect", () => {
         receiveAttention({ busy: false, blocked: false });
-        warn("Team coordinator disconnected; this member is shutting down");
+        warn("Team coordinator disconnected; this teammate is shutting down");
         ctx.abort();
         ctx.shutdown();
       });
@@ -399,6 +399,9 @@ export function createSession(pi: ExtensionAPI, extension: string, loadedPaths: 
       const data = entry?.type === "custom" ? entry.data as TeamEntry : undefined;
       team = data && !data.left ? { team: data.team, member: data.member } : undefined;
       disabled = undefined;
+      // A main teammate launched by the team starts with its membership in its command; its transcript keeps it from then on.
+      // Only that session takes it: a new session or a Pi started from its shell inherits the same environment.
+      if (!data && process.env.AC_TEAMS_JOIN && process.env.AC_TEAMS_JOIN_MEMBER && process.env.AC_TEAMS_JOIN_SESSION === ctx.sessionManager.getSessionId()) remember({ team: process.env.AC_TEAMS_JOIN, member: process.env.AC_TEAMS_JOIN_MEMBER });
       if (data?.left) disable("This session left its team; use /teams join to join one");
       else if (team) await rejoin(ctx, refreshing && reload?.rejoin === true);
     }
