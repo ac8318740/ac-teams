@@ -74,7 +74,7 @@ test("mounts below a sandboxed writer's directory are refused to avoid symlink s
     assertStableGrants(mountSet([{ source: src, rw: false }], [src]), [writer]);
     // Any other mount (runtime, transcripts, sockets) inside another member's writable directory is refused, in either launch order.
     const reader = mountSet([{ source: src, rw: false }, { source: runtime, rw: false }], [src]);
-    assert.throws(() => assertStableGrants(reader, [writer]), /strictly inside a sandboxed member's writable directory/);
+    assert.throws(() => assertStableGrants(reader, [writer]), /strictly inside a sandboxed teammate's writable directory/);
     assert.throws(() => assertStableGrants(writer, [reader]), /strictly inside/);
     // A member's own runtime inside its own writable directory is refused: it could swap the bridge before its next start.
     assert.throws(() => assertStableGrants(mountSet([{ source: repo, rw: true }, { source: join(repo, "node_modules/ac-teams"), rw: false }], [repo]), []), /strictly inside/);

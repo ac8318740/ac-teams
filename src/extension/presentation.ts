@@ -4,11 +4,13 @@ import type { PanelHost, TeamSnapshot } from "../ui/types.ts";
 import { memberName, type Message, type TaskView } from "../types.ts";
 import { teamsHome } from "../team/snapshot.ts";
 import { installTeamFooter, visitMember, showDisplayConfig } from "../ui/terminal-ui.ts";
+import { reportPaneStatus } from "../ui/program-status.ts";
 import { readDisplaySettings, defaultDisplaySettings } from "../settings/config.ts";
 import type { TeamSession } from "./session.ts";
 
 type PresentationSession = Pick<TeamSession,
-  "child" | "memberId" | "teamId" | "link" | "handle" | "started" | "needsInput" | "userAction" | "warn">;
+  "child" | "memberId" | "teamId" | "link" | "handle" | "started" | "needsInput" | "userAction" | "warn">
+  & { notices: Pick<TeamSession["notices"], "attention" | "onAttention"> };
 
 export function createPresentation(pi: ExtensionAPI, session: PresentationSession) {
   const { child, memberId, teamId, link, handle } = session;
@@ -36,7 +38,7 @@ export function createPresentation(pi: ExtensionAPI, session: PresentationSessio
         if (id === memberId()) return;
         if (!child) await link(ctx);
         const socket = child ? process.env.AC_TEAMS_TERMINAL_SOCKET : join(teamsHome(), teamId(ctx), "t.sock");
-        if (!socket) throw new Error("This member has no live terminal transport");
+        if (!socket) throw new Error("This teammate has no live terminal transport");
         await visitMember(ctx, api, socket, id);
       },
       requestTask: text => userAction({ action: "task_request", text }),
@@ -44,7 +46,7 @@ export function createPresentation(pi: ExtensionAPI, session: PresentationSessio
       resume: async id => { await userAction({ action: "resume", id }); },
       promote: async id => {
         const member = (await snapshot(ctx)).members.find(member => member.id === id);
-        const confirmed = member?.access ? await ctx.ui.confirm("Promote a sandboxed member?", `${memberName(member)} will leave its sandbox and run as a main session with your full access.`) : false;
+        const confirmed = member?.access ? await ctx.ui.confirm("Promote a sandboxed sub teammate?", `${memberName(member)} will leave its sandbox and run as a main teammate with your full access.`) : false;
         if (member?.access && !confirmed) return;
         ctx.ui.notify(await userAction({ action: "promote", id, confirmed }), "info");
       },
@@ -55,7 +57,15 @@ export function createPresentation(pi: ExtensionAPI, session: PresentationSessio
     if (ctx.mode !== "tui") return;
     try { Object.assign(display, readDisplaySettings()); }
     catch (error) { Object.assign(display, defaultDisplaySettings); session.warn(String(error)); }
-    disposeUI?.(); disposeUI = installTeamFooter(pi, ctx, host(ctx), display);
+    disposeUI?.();
+    const footer = installTeamFooter(pi, ctx, host(ctx), display);
+    // A widget only because its factory is how an extension reaches the terminal; it draws nothing.
+    ctx.ui.setWidget("ac-teams-status", tui => {
+      const status = reportPaneStatus(tui.terminal, () => session.notices.attention);
+      session.notices.onAttention = status.write;
+      return { render: () => [], invalidate() {}, dispose() { session.notices.onAttention = undefined; status.restore(); } };
+    });
+    disposeUI = () => { footer(); ctx.ui.setWidget("ac-teams-status", undefined); };
   }
   return {
     host, installUI,

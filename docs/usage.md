@@ -1,6 +1,6 @@
 # Use ac-teams
 
-ac-teams provides three tools for planning and tracking solo and delegated work. Your Pi session is a main session; the agents it launches are members. The first main session opens coordination state on the first team request. See [main sessions](#main-sessions-share-one-team) for adding more.
+ac-teams provides three tools for planning and tracking solo and delegated work. Your Pi session is a main teammate; the agents it launches are sub teammates, unless it launches another main teammate. The first main teammate opens coordination state on the first team request. See [main teammates](#main-teammates-share-one-team) for adding more.
 
 | Tool | Actions | Main rule |
 | --- | --- | --- |
@@ -8,31 +8,39 @@ ac-teams provides three tools for planning and tracking solo and delegated work.
 | `team_task` | `create`, `list`, `read`, `edit`, `claim`, `start`, `release`, `complete`, `reopen` | Claim reserves work; dependencies gate starting, not ownership |
 | `team_message` | `send`, `history`, `search`, `watch`, `unwatch`, `wait` | Routing selects who is notified, not who can read |
 
-In interactive Pi, `/teams` or `/teams panel` opens the team panel. `/teams teammate <name-or-id>` opens a live teammate directly; autocomplete suggests subcommands and teammate names. You can also enter an exact teammate ID. Headless roots retain the status listing. `/teams stop` stops every member; main sessions keep running. `/teams join` and `/teams leave` change which team this session belongs to. See [operations](operations.md) for limits, recovery, and worktree cleanup.
+In interactive Pi, `/teams` or `/teams panel` opens the team panel. `/teams teammate <name-or-id>` opens a live teammate directly; autocomplete suggests subcommands and teammate names. You can also enter an exact teammate ID. Headless roots retain the status listing. `/teams stop` stops every sub teammate; main teammates keep running. `/teams join` and `/teams leave` change which team this session belongs to. See [operations](operations.md) for limits, recovery, and worktree cleanup.
 
-## Navigate without stopping members
+## Navigate without stopping teammates
 
-The agent selector sits below the input editor, above the existing footer. It shows each member's name, state, model display name, and context usage. It keeps Main pinned and shows at most five rows, including an overflow indicator when needed. A finished assignment leaves its member idle and selectable.
+The agent selector sits below the input editor, above the existing footer. It shows each teammate's name, state, model display name, and context usage. It keeps Main pinned and shows at most five rows, including an overflow indicator when needed. A finished assignment leaves its teammate idle and selectable.
 
-A red **Needs input** label beside a member's name marks an open question. Open that member's Pi session to answer it. Ctrl+Shift+Left returns to Main without dismissing the question.
+A red **Needs input** label beside a teammate's name marks an open question. Open that teammate's Pi session to answer it. Ctrl+Shift+Left returns to Main without dismissing the question.
 
-With Herdr's Pi integration and the question adapter installed, each parent session reports its own subtree's attention through the shared event bus, including joined mains and grandchildren. An open descendant question keeps Herdr blocked. Otherwise, delegated activity or an explicit `wait` keeps it working, even while the parent is individually idle. A normal final assistant reply hands control back to the user; an explicit pause followed by notification-only wakes does not signal done. Watch registration alone does not mark work active. Closing or disconnecting balances this session's signals; reconnecting restores attention from team state. Members do not write another session's Herdr pane directly.
+Each main teammate's pane reports one status for its whole subtree, so a main teammate never looks done while its sub teammates work:
 
-Context shows Pi's reported token estimate, window size, and percentage, for example `Claude Opus 4.6 · 48k / 200k (24%)`. Reports refresh about once a second when they change. Unknown usage stays marked unknown, not zero. Stopped members retain their last report. These are context estimates, not billing totals.
+1. **Blocked** when the main or any teammate below it has an open question
+2. **Working** when the main or any teammate below it is working or starting
+3. Otherwise Pi's own status, such as done or idle
 
-- Press Down from an empty editor to focus Main in the agent selector. Up/Down select members; Enter opens the selected live session; Esc returns to editing.
-- Selecting another main session focuses its Herdr pane, including its tab and workspace. Outside Herdr, ac-teams asks you to open that main's terminal manually.
-- Ctrl+Shift+Left returns from a member or joined main to Main. Switching preserves the process, session, and draft. Returning does not stop it.
+A final reply from the main does not change this. Another main's teammates do not count. Watch registration alone does not mark work active. Closing or disconnecting clears this session's signals; reconnecting restores them from team state.
+
+The status reaches the terminal two ways. Terminals that read Pi's program status (OSC 7501), such as Herdr App on Herdr Core, get it through that report. Herdr TUI gets it through its Pi integration and the question adapter. Teammates do not write another session's pane directly.
+
+Context shows Pi's reported token estimate, window size, and percentage, for example `Claude Opus 4.6 · 48k / 200k (24%)`. Reports refresh about once a second when they change. Unknown usage stays marked unknown, not zero. Stopped teammates retain their last report. These are context estimates, not billing totals.
+
+- Press Down from an empty editor to focus Main in the agent selector. Up/Down select teammates; Enter opens the selected live session; Esc returns to editing.
+- Selecting another main teammate focuses its Herdr pane, including its tab and workspace. Outside Herdr, ac-teams asks you to open that main's terminal manually.
+- Ctrl+Shift+Left returns from a teammate or joined main to Main. Switching preserves the process, session, and draft. Returning does not stop it.
 - `/teams` opens three tabs. Tab moves between Tasks, Teammates, and Board; Esc closes the panel. Lowercase h/j/k/l mirror Left/Down/Up/Right outside text inputs. Right opens list details; Left returns. Page Up/Down move a viewport of entries or scroll details.
     - **Tasks:** Opens as a list by default. G toggles graph/list; reopening `/teams` remembers that choice within the current Pi instance (not across reloads or restarts). Graphs are built only when displayed. Arrow keys select tasks, and Enter shows full details. **Shift+J** opens Go to task: enter a task number and press Enter to select it in either view. Invalid or missing numbers show an error; Esc cancels.
         - Small graphs show the whole map when it fits with readable titles. Dense graphs open in **Focus**, with three labeled, accent-colored sections: Prerequisites, Focused task, and Dependents. The selected box stays at the same top-left position as selection changes; resizing may move that anchor. Neighbor titles wrap, and each neighbor section shows complete boxes or an explicit remaining count. The header reports visible/total tasks. Empty sections stay labeled. Extra prerequisites remain numbered references; status and details use the complete task data.
         - In focus, Up/Down select displayed neighbors and update the neighborhood without moving the anchor; Left/Right browse all tasks, including hidden neighbors and unrelated tasks. **A** toggles focus/full map. Full maps retain spatial arrow navigation. A map that overflows says **pan to explore**, not **fit**.
         - In full maps, connected rounded bridges mark verified independent crossings. Extra wire-only rows make room for each bridge without splitting task boxes. Shared junctions, turns, ambiguous overlaps, and crossings without safe clearance stay unchanged. The legend counts rendered bridges. If route validation fails or exceeds its work limit, the original wires remain and the legend says line jumps are unavailable.
         - `-` and `+` select full-map mode and shorten or restore titles gradually (number and status always stay). **F** returns to automatic fit/focus. The selected box has a heavy border and accent text. Green means Done, red Blocked, cyan Working, and neutral Ready; written labels remain visible. Unsupported graphs and viewports too short for the anchored selected box fall back to the list.
-    - **Teammates:** Shows working, idle, stopped, and needs-input counts; interrupted sessions count as needing input. Enter opens a live member, or quietly resumes a stopped member's saved session before opening it. Right opens details; Esc returns to the roster. Model, context, and directory appear above session IDs and paths. Root can open any member; member views can open their descendants.
+    - **Teammates:** Shows working, idle, stopped, and needs-input counts; interrupted sessions count as needing input. Enter opens a live teammate, or quietly resumes a stopped teammate's saved session before opening it. Right opens details; Esc returns to the roster. Model, context, and directory appear above session IDs and paths. Root can open any teammate; teammate views can open their descendants.
         - Wider rosters also show Tasks (completed / currently assigned total) and the directory's final folder name. Reassigned tasks leave the previous owner's counts. Narrower views drop Directory first, then Tasks; full paths and counts remain in details.
         - Press `/` to filter names (case-insensitive). Enter applies the filter; Esc while editing clears it. Backspace edits the query. Press `/` again to edit an applied filter.
-        - Shift+H hides or shows stopped members. Interrupted sessions remain visible for recovery. All members are visible by default; filters affect only this panel, not team state.
+        - Shift+H hides or shows stopped teammates. Interrupted sessions remain visible for recovery. All teammates are visible by default; filters affect only this panel, not team state.
     - **Board:** Shows the latest 100 posts, one row each with sender, kind (post, reply, or outcome), summary, task, and time. The details pane shows recipients, task, summary, detail, and replies. Use `team_message history` to read older posts.
 - N composes a task request for Main. C on a task sends feedback to its creator. Enter sends; Shift+Enter adds a newline; Esc cancels without losing the draft. These messages do not directly edit the task graph. Feedback resumes a stopped creator when possible; otherwise, the receipt explicitly reports delivery to Main instead.
 
@@ -44,35 +52,43 @@ Each team tool call uses one line with a status dot, tool name, action, and resu
 
 The `+N lines` hint shows the hidden detail count. Ctrl+O expands the full response JSON; mouse-enabled Pi views also support clicking the row.
 
-Tool summaries and team notification previews prefer teammate names over IDs. Message receipt IDs stay out of compact summaries. Ctrl+O expands the response, including IDs. Unknown members fall back to their IDs. UI state colors do not replace the underlying progress, ownership, or dependency fields.
+Tool summaries and team notification previews prefer teammate names over IDs. Message receipt IDs stay out of compact summaries. Ctrl+O expands the response, including IDs. Unknown teammates fall back to their IDs. UI state colors do not replace the underlying progress, ownership, or dependency fields.
 
-## Main sessions share one team
+## Main teammates share one team
 
-A team can have several main sessions, each a top-level Pi session a person drives. Members are the agents they launch. Every main session controls every member and can stop or resume other main sessions; a member controls only its own descendants and never a main session.
+A team has two kinds of teammate:
 
-- **Promote:** On the panel's Teammates tab, `P` stops a member and relaunches it as a main session. It keeps its session ID and history, its transcript moves to the normal Pi session folder so `/resume` lists it, and it stays in the team. Under Herdr it opens in a new tab of the workspace for its worktree; otherwise it runs in its own tmux server and ac-teams prints the attach command. A member with enforced access asks first, because the promoted session runs without the container.
-- **Join:** `/teams join` lists project teams and adds this session to the chosen team as a main. It posts open tasks, owners, and recent messages. `/teams join <team-id>` selects an exact team without a picker or a UI. Both forms refuse duplicate membership or a session whose current team has other members. Explicit IDs must match a team in the same project.
-- **Leave:** `/teams leave` returns this session's in-progress tasks to `todo`, clears their ownership, and drops its main-session role; its record keeps its history. The last main session cannot leave while members are live.
+| | Main teammate | Sub teammate |
+| --- | --- | --- |
+| What it is | A top-level Pi session a person drives | An agent a teammate launched for delegated work |
+| Terminal | Its own tab, pane, or window | None of its own; open it from the agent selector or the panel |
+| Status shown in the terminal | Its own, combined with every sub teammate below it | Shown through its main teammate's tab |
+| When idle | Keeps running | Stops after five minutes to free memory; a message or its parent resumes it |
+| Parent | None | The teammate that launched it |
+| Controls | Every sub teammate, and stops or resumes other main teammates | Only its own descendants, never a main teammate |
+
+Any teammate asks the user a question with its own question tool. A sub teammate's open question marks its main teammate's tab as blocked.
+
+- **Launch:** An agent starts a main teammate with `team_agent` (`action: "launch"`, `main: true`). The brief is its first prompt. It needs a name and may take a task, a model, a cwd, or a new worktree; access, extension, and analysis settings apply to sub teammates only. A teammate with enforced access cannot launch one. The new session opens in its own terminal:
+    - **Herdr App (Herdr Core):** a new tab. In the same folder as its starter it is listed under the starter until the starter quits, then on its own; this applies when the starter is the session running the team coordinator (normally the one that created the team), and otherwise it is listed on its own. In another folder, such as a new worktree, it gets its own space.
+    - **Herdr TUI:** a new tab in the workspace for its worktree.
+    - **Otherwise:** its own tmux server; ac-teams prints the attach command.
+- **Promote:** On the panel's Teammates tab, `P` stops a sub teammate and relaunches it as a main teammate. It keeps its session ID and history, its transcript moves to the normal Pi session folder so `/resume` lists it, and it stays in the team. It opens in its own terminal, as a launched main teammate does. A teammate with enforced access asks first, because the promoted session runs without the container.
+- **Join:** `/teams join` lists project teams and adds this session to the chosen team as a main teammate. It posts open tasks, owners, and recent messages. `/teams join <team-id>` selects an exact team without a picker or a UI. Both forms refuse duplicate membership or a session whose current team has other teammates. Explicit IDs must match a team in the same project.
+- **Leave:** `/teams leave` returns this session's in-progress tasks to `todo`, clears their ownership, and drops its main-teammate role; its record keeps its history. The last main teammate cannot leave while teammates are live.
 - **Resume:** A session remembers its team in its transcript. Resuming it reconnects to the team; if no coordinator is running, ac-teams offers to run it here. Declining turns the team tools off for this session.
 
-One main session runs the coordinator; the others connect to it. When that session exits, another main session takes over automatically and resumes the members that were working. See [operations](operations.md#coordinator-handover).
+One main teammate runs the coordinator; the others connect to it. When that session exits, another main teammate takes over automatically and resumes the teammates that were working. See [operations](operations.md#coordinator-handover).
 
 ### Handoff through Herdr
 
 When a main Pi session successfully reads `handoff/SKILL.md` through Pi's `read` tool, ac-teams appends instructions to that tool result. This is a Pi extension hook, not an injection into Claude Code or Codex.
 
-The installation prefix does not matter; the skill file stays unchanged. The hook skips members, sessions with team tools disabled, failed reads, and other skill reads.
+The installation prefix does not matter; the skill file stays unchanged. The hook skips teammates, sessions with team tools disabled, failed reads, and other skill reads.
 
-The sender decides whether the receiver belongs in the same team. It considers the user's intent and whether shared tasks, messages, and team control suit the handoff. For a standalone receiver, follow the skill's normal launch instructions and agent-kind choice without joining. Only a same-team handoff uses the sender's team ID and this sequence:
+The sender decides whether the receiver belongs in the same team. It considers the user's intent and whether shared tasks, messages, and team control suit the handoff. For a standalone receiver, it follows the skill's normal launch instructions. For a same-team handoff, it launches the receiver as a main teammate with the handoff prompt as the brief, then follows the skill's acknowledgement steps.
 
-1. Start a blank Pi session through Herdr in the same project, with ac-teams loaded.
-2. Submit `/teams join <team-id>` to the receiver through Herdr.
-3. Confirm the receiver's joined-team details (expand the result with Ctrl+O if folded) and its new main-session membership in the sender's `team_agent list`. Match the team ID and receiver session ID.
-4. Only then submit the handoff prompt and follow the skill's acknowledgement steps.
-
-A slash command need not produce a model turn, so Herdr's `prompt --wait` is not proof of joining. Inspect output and membership after a timeout or stalled response before retrying.
-
-For a same-team handoff, stop without sending the handoff prompt if either check fails. A team-coordinator failure does not block an intentionally standalone handoff.
+If the launch fails, the sender reports it instead of handing off outside the team. A team-coordinator failure does not block an intentionally standalone handoff.
 
 Reading the handoff skill opens the sender's team coordinator if needed, so there is a team to join. Task ownership does not transfer automatically; the extension adds no startup prompt or launcher.
 
@@ -133,11 +149,11 @@ Start a task before working and complete it immediately when its own acceptance 
 
 Task list and mutation responses give the model compact summaries, including UUIDs, revisions, owners, both dependency fields, and both blocker lists. `read` returns full descriptions and acceptance criteria. Expanded tool responses retain full records for people to inspect.
 
-## Give members bounded assignments
+## Give teammates bounded assignments
 
 Prefer parallel execution for independent, meaningful work when it is likely to shorten completion time. Establish shared interfaces and launch independent work early rather than implementing it yourself first. The lead may orchestrate, implement, or combine both, whichever gets to a correct, maintainable, verified result fastest. Give each implementer a coherent outcome, including tests. Avoid duplicate work and unnecessary handoffs; do not split planning, implementation, and testing into mandatory separate roles. Keep small or tightly coupled tasks solo. Fresh scrutiny or context isolation can also justify delegation. Preserve project-required checks and independent review.
 
-Before delegating a deliverable, create or reuse a shared task and pass it as the launch `task`. The new member owns it, you become its delegator, and its posts and completion outcome reach you. Track independently owned outcomes, not every agent, tool call, or procedural step. For example:
+Before delegating a deliverable, create or reuse a shared task and pass it as the launch `task`. The new teammate owns it, you become its delegator, and its posts and completion outcome reach you. Track independently owned outcomes, not every agent, tool call, or procedural step. For example:
 
 - A fix and an independently owned test assignment need separate tasks.
 - A diagnosis others need for follow-up needs a task, even if the investigation is read-only.
@@ -158,11 +174,11 @@ Pass the returned task UUID as `task`. Example `team_agent` arguments:
 
 The launch task must be a to-do task that is unowned or yours. Launch reserves it even when blocked; task start still checks `dependencies`. A failed launch returns its reservation. ac-teams neither creates tasks automatically nor blocks launches without tasks. After delegating, do distinct work or `wait`; do not repeat the delegated work.
 
-Every launch needs a unique descriptive `name`: one or two lowercase words, hyphenated if two, at most 40 characters. For example, `parser-review` or `research`. `main`, `root`, and names matching an existing member's ID are reserved. Names remain stable across stop/resume; IDs remain the API references.
+Every launch needs a unique descriptive `name`: one or two lowercase words, hyphenated if two, at most 40 characters. For example, `parser-review` or `research`. `main`, `root`, and names matching an existing teammate's ID are reserved. Names remain stable across stop/resume; IDs remain the API references.
 
-`cwd` defaults to the requesting member's directory. `model` (`provider/model`) and `thinking` default to that member's current selection. An explicit override wins. Native Pi selects the model; provider/account rejections remain visible in member status and notify the parent. There is no automatic model retry.
+`cwd` defaults to the requesting teammate's directory. `model` (`provider/model`) and `thinking` default to that teammate's current selection. An explicit override wins. Native Pi selects the model; provider/account rejections remain visible in teammate status and notify the parent. There is no automatic model retry.
 
-Launch returns a short record with the name, stable member ID, status, and cwd or worktree; `status` adds the PID and native session ID/path. If Pi exits or times out before it is ready, the error includes the end of its startup output. Interactive roots launch native Pi terminals in a team-private tmux server; headless roots keep the RPC transport. Finishing a turn makes the member idle only after Pi reports `agent_settled`. It does not stop the process.
+Launch returns a short record with the name, stable teammate ID, status, and cwd or worktree; `status` adds the PID and native session ID/path. If Pi exits or times out before it is ready, the error includes the end of its startup output. Interactive roots launch native Pi terminals in a team-private tmux server; headless roots keep the RPC transport. Finishing a turn makes the teammate idle only after Pi reports `agent_settled`. It does not stop the process.
 
 Children load ac-teams explicitly and seed only the parent's actually loaded extension set. Configure presets by talking with Pi through `/teams config` (no file editing required), then optionally pass `extensions: {preset: "worker", include: ["<parent-extension-id>"], exclude: ["<optional-id>"]}` on launch. `full` can retain only that parent's set; nested delegation cannot widen it. Required safety/provider extensions cannot be excluded. Resume retains saved IDs and current installed versions, not a new preset. Skills, authentication storage, and cwd instructions still use native Pi behavior; any provider extension itself must be retained. Children receive their brief, not the parent's conversation. Load ac-teams only once in the root, either through Pi package settings or an explicit extension path.
 
@@ -181,7 +197,7 @@ Interim and final goals are ordinary tasks. Use dependencies for real prerequisi
 Progress and ownership remain separate:
 
 - **Progress:** `status` is `todo`, `in_progress`, or `done`
-- **Ownership:** `owner` is one member ID, or absent
+- **Ownership:** `owner` is one teammate ID, or absent
 - **Start prerequisites:** `dependencies` lists task IDs required before task start and completion. Derived `blockedBy` lists those not yet done.
 - **Completion prerequisites:** `completionDependencies` lists additional task IDs required only before completion. Derived `completionBlockedBy` lists unfinished prerequisites from both fields. A task can be ready or working while its finish is blocked.
 
@@ -197,9 +213,9 @@ Use the returned task ID with these actions:
 | `release` | Clear ownership. In-progress work returns to `todo`; done work stays `done`. |
 | `reopen` | Explicitly move `done` to `todo`, retaining any owner and clearing the outcome reference; the outcome post stays. Refuse for active or done hard dependents, or done completion-only dependents. Active completion-only dependents may continue working. |
 
-Starting never steals another owner's work. Only the owner can complete or release its work. An ancestor may explicitly release a stopped or interrupted descendant's ownership. The owner or root can reopen an owned task; any member can reopen an unowned one. Done tasks cannot be claimed until reopened.
+Starting never steals another owner's work. Only the owner can complete or release its work. An ancestor may explicitly release a stopped or interrupted descendant's ownership. The owner or root can reopen an owned task; any teammate can reopen an unowned one. Done tasks cannot be claimed until reopened.
 
-Include `dependencies` and/or `completionDependencies` on creation or `edit`. Any member can edit unowned to-do metadata or add prerequisites. Only the owner can edit owned to-do or active work, including title, label, description, and either dependency field. Done tasks require explicit `reopen` before editing.
+Include `dependencies` and/or `completionDependencies` on creation or `edit`. Any teammate can edit unowned to-do metadata or add prerequisites. Only the owner can edit owned to-do or active work, including title, label, description, and either dependency field. Done tasks require explicit `reopen` before editing.
 
 The coordinator rejects unknown IDs, self-references, duplicate edges within or across fields, and cycles across both edge kinds atomically. An optional `revision` rejects stale mutations.
 
@@ -229,7 +245,7 @@ Every post has a readable one-line `summary` that stands alone, optional `detail
 {"action":"send","task":"<task-id>","summary":"Parser rejects empty input with a clear error; two malformed cases still crash.","detail":"Repro: ..."}
 ```
 
-Use exact teammate names (such as `"oom-review"`) or member IDs in `recipients`; IDs remain valid. A post reaches its named `recipients`, the linked task's owner and delegator (the creator when there is none), the author of a replied-to post, and members waiting on that task, never the sender. A reply inherits its post's task. Posts are never broadcast: one with no recipients, task, or reply is rejected, as are unknown member IDs. All team members can read the full history.
+Use exact teammate names (such as `"oom-review"`) or IDs in `recipients`; IDs remain valid. A post reaches its named `recipients`, the linked task's owner and delegator (the creator when there is none), the author of a replied-to post, and teammates waiting on that task, never the sender. A reply inherits its post's task. Posts are never broadcast: one with no recipients, task, or reply is rejected, as are unknown teammate IDs. Every teammate can read the full history.
 
 Receipts and stored history retain resolved IDs. Every launch brief includes the delegator's exact recipient ID; use it rather than guessing `Main` or `lead`.
 
@@ -242,7 +258,7 @@ History and search show summaries in model output by default, with `hasDetail` i
 
 Without `after`, history and search return the newest matches (the oldest if the session running the team coordinator is older than 0.0.44). To read forward from the beginning, start with `after: 0`, then use the last returned `seq` as the next `after` cursor for the same filter. `search` adds a case-sensitive literal `query` over summaries and detail, even when detail is hidden in the result. Task, sequence, query, and cursor filters combine before pagination. Reads never consume posts. Task and message result pages are limited to 100 items.
 
-Notices carry each post's summary and steer into the recipient's next safe point: an idle member wakes, a busy one sees them after its current tool batch. Read history only for detail your own work needs. A notice is acknowledged once it is persisted in the recipient's session, so a crash before that redelivers it. Receipts are scoped to the team and member, and failed acknowledgements remain retryable. Old receipts without that identity may be replayed once after upgrading rather than risk skipping another team's posts.
+Notices carry each post's summary and steer into the recipient's next safe point: an idle teammate wakes, a busy one sees them after its current tool batch. Read history only for detail your own work needs. A notice is acknowledged once it is persisted in the recipient's session, so a crash before that redelivers it. Receipts are scoped to the team and teammate, and failed acknowledgements remain retryable. Old receipts without that identity may be replayed once after upgrading rather than risk skipping another team's posts.
 
 ### Set notifications once, pause separately
 
@@ -252,7 +268,7 @@ Completion already notifies the task's delegator. For additional notifications, 
 {"action":"watch","tasks":["<task-id>"],"event":"completed"}
 ```
 
-`completed` is the default. Progress posts do not consume it. Use `event: "message"` for the next task-linked post instead. Registration checks for missed events atomically; a completion watch on an already-completed task returns its outcome immediately. Repeating an active watch does not duplicate it. Each member can have up to 100 task/event watches.
+`completed` is the default. Progress posts do not consume it. Use `event: "message"` for the next task-linked post instead. Registration checks for missed events atomically; a completion watch on an already-completed task returns its outcome immediately. Repeating an active watch does not duplicate it. Each teammate can have up to 100 task/event watches.
 
 Watches live in team state and survive unrelated messages, work, and coordinator restarts. `message` and `completed` trigger once per task/event; after triggering, they remain pending until the notification is persisted and acknowledged. A single post reaches each recipient once even when direct routing and multiple watches match.
 
@@ -277,8 +293,8 @@ Messages survive crashes; exactly-once delivery or model execution does not. Avo
 
 ## Companion tools add guidance or terminal management
 
-ac-teams works alone. ACStack adds planning, review, and shipping skills; Herdr adds terminal tabs, panes, and visible root sessions. These are companion capabilities, not automatic integrations. ac-teams does not open a Herdr pane for each member. Interactive members use a team-private tmux server and open in the current terminal when selected; headless roots use RPC members.
+ac-teams works alone. ACStack adds planning, review, and shipping skills; Herdr adds terminal tabs, panes, and visible root sessions. These are companion capabilities, not automatic integrations. ac-teams does not open a Herdr pane for each teammate. Interactive teammates use a team-private tmux server and open in the current terminal when selected; headless roots use RPC teammates.
 
-Other delegation tools can coexist. ac-teams warns when `Agent`, `SubagentWorkflow`, or `subagent` is active, but does not disable them. Its limits cover only members launched through `team_agent`. Use Pi's resource settings to disable other launchers if you want one team authority. Shell access and same-user extensions are not sandboxed unless a member is launched with [enforced access](access.md).
+Other delegation tools can coexist. ac-teams warns when `Agent`, `SubagentWorkflow`, or `subagent` is active, but does not disable them. Its limits cover only teammates launched through `team_agent`. Use Pi's resource settings to disable other launchers if you want one team authority. Shell access and same-user extensions are not sandboxed unless a teammate is launched with [enforced access](access.md).
 
 [Back to README](../README.md)

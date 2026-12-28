@@ -52,7 +52,7 @@ export function eventDetails(event: Message | undefined, tasks: TaskView[], mess
 
 export function memberDetails(id: string | undefined, members: TeamSnapshot["members"], tasks: TaskView[], session: { self: string; child: boolean; cwd: string }, style: PanelFormat, width: number) {
   const { fg, stateLabel, heading, label, wrap, taskTitle, section, name } = style;
-  if (!id) return wrap([heading("No matching teammates"), "Change the name filter or show stopped members."], width);
+  if (!id) return wrap([heading("No matching teammates"), "Change the name filter or show stopped teammates."], width);
   const member = members.find(member => member.id === id);
   const assigned = tasks.filter(task => task.owner === id);
   const stopped = member && ["stopped", "interrupted"].includes(member.status);
@@ -65,7 +65,7 @@ export function memberDetails(id: string | undefined, members: TeamSnapshot["mem
     section(`Tasks (${assigned.filter(task => task.status === "done").length} of ${assigned.length} done)`, width),
     ...(assigned.length ? assigned.map(task => `${taskTitle(task.id)} · ${stateLabel(task)}`) : [fg("muted", "No assigned tasks.")]), "",
     section("Actions", width), fg("accent", "Enter") + (stopped ? "  Resume and open session" : "  Open session"),
-    ...(!session.child && member?.role === "member" ? [fg("accent", "P") + "  Promote to main session " + fg("muted", "(stops the member, reopens its transcript as a main session)")] : []), "",
+    ...(!session.child && member?.role === "sub" ? [fg("accent", "P") + "  Promote to main teammate " + fg("muted", "(stops the sub teammate, reopens its transcript as a main teammate)")] : []), "",
     section("Session", width),
     fg("muted", label("ID", id)),
     fg("muted", label("File", clean(member?.sessionFile ?? member?.sessionId ?? "Unavailable"))),

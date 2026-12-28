@@ -9,7 +9,7 @@ import type { PanelHost } from "../src/ui/types.ts";
 
 // SAFETY: main navigation only reads mode and must never open a tmux UI.
 const ctx = { mode: "tui", ui: { custom() { assert.fail("do not attach to a main through tmux"); } } } as unknown as ExtensionContext;
-const main = { id: "root", role: "main" as const, cwd: "/repo", depth: 0, status: "idle" as const, notified: 0, sessionFile: "/sessions/main.jsonl", sessionId: "main-session" };
+const main = { id: "root", role: "main" as const, cwd: "/repo", depth: 0, status: "idle" as const, notified: 0, sessionFile: "/sessions/main.jsonl", sessionId: "main-teammate" };
 const host: PanelHost = { self: "peer", child: false, drafts: new Map(), snapshot: async () => ({ members: [main], tasks: [], messages: [], limit: 10, depth: 2 }), visit: async () => {}, promote: async () => {}, resume: async () => {}, requestTask: async () => "", feedback: async () => "" };
 const agent = (pane = "w2:p7") => ({ agent: "pi", pane_id: pane, agent_session: { kind: "path", value: main.sessionFile } });
 

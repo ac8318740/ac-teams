@@ -77,11 +77,11 @@ export function registerCommands(pi: ExtensionAPI, session: CommandSession,
         return;
       }
       if (args.trim() === "stop") {
-        if (child) throw new Error("A member can only stop its descendants using team_agent");
+        if (child) throw new Error("A sub teammate can only stop its descendants using team_agent");
         await link(ctx);
-        // Main sessions keep running; /teams stop stops members only.
+        // Main teammates keep running; /teams stop stops sub teammates only.
         const { members } = await handle("agent", { action: "list" }, ctx) as Pick<TeamSnapshot, "members">;
-        for (const member of members.filter(member => member.role === "member" && !member.parent && ["starting", "busy", "idle"].includes(member.status))) await handle("agent", { action: "stop", id: member.id }, ctx);
+        for (const member of members.filter(member => member.role === "sub" && !member.parent && ["starting", "busy", "idle"].includes(member.status))) await handle("agent", { action: "stop", id: member.id }, ctx);
       }
       if (ctx.mode === "tui" && args.trim() !== "stop" && args.trim() !== "status") {
         if (!child) await link(ctx);

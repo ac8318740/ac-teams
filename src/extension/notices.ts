@@ -17,6 +17,7 @@ export function createNotices(pi: ExtensionAPI, receiptIdentity: () => { team: s
     if (attention[kind] === active) return;
     attention[kind] = active;
     pi.events.emit(`herdr:${kind}`, { active, source: "ac-teams" });
+    result.onAttention?.();
   };
   const receiveAttention = (value: typeof attention) => {
     setAttention("busy", value.busy);
@@ -63,5 +64,11 @@ export function createNotices(pi: ExtensionAPI, receiptIdentity: () => { team: s
       catch (error) { warn(String(error)); }
     }
   };
-  return { notify, reconcile, reset: resetReceipts, receiveAttention, setAttention, get sent() { return sent; } };
+  const result = {
+    notify, reconcile, reset: resetReceipts, receiveAttention, setAttention, get sent() { return sent; },
+    /** Whether sub teammates are working or asking the user. */
+    attention: attention as Readonly<typeof attention>,
+    onAttention: undefined as (() => void) | undefined,
+  };
+  return result;
 }

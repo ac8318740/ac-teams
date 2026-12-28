@@ -122,7 +122,7 @@ for (const interactive of [false, true]) {
       assert.deepEqual(r.fds.filter((target: string) => !target.startsWith(memberRoot)), []);
       assert.match(r.escalate, /Write access .* exceeds/);
       assert.match(r.unsandboxedChild, /would expose|cwd must be inside|exceeds/);
-      assert.match(r.userAction, /Sandboxed members cannot send user team actions/);
+      assert.match(r.userAction, /Sandboxed teammates cannot send user team actions/);
       assert.deepEqual(r.nested.access, { read: [join(root, "work/read")], write: [], network: { allow: [] } });
       assert.equal(dirname(t.store.state.members[r.nested.id].sessionFile!), join(memberRoot, r.nested.id));
       // The parent rewrites the member's token in place when it changes.
@@ -212,7 +212,7 @@ test("the enforced-member cap counts containers from every coordinator on the ho
   try {
     for (let index = 0; index < maxSandboxed(); index++) execFileSync("docker", ["create", "--network", "none", "--label", "ac-teams.member=other", "--label", label, image, "true"]);
     t = await team(root, join(root, "work"));
-    await assert.rejects(t.handle("root", "agent", { action: "launch", name: "over", model: "anthropic/claude-test", brief: "x", access: { read: ["."] } }), /At most \d+ enforced members/);
+    await assert.rejects(t.handle("root", "agent", { action: "launch", name: "over", model: "anthropic/claude-test", brief: "x", access: { read: ["."] } }), /At most \d+ enforced teammates/);
     assert.equal(containers(t.store.dir), "", "the refused container is removed");
   } finally {
     await t?.close();
@@ -268,7 +268,7 @@ test("runtime mounts cannot sit inside another member's writable grant", { skip,
     "--label", `ac-teams.grants=${JSON.stringify([runtimeParent])}`, "--mount", `type=bind,source=${runtimeParent},target=/x`, image, "true"], { encoding: "utf8" }).trim();
   const t = await team(root, join(root, "work"));
   try {
-    await assert.rejects(t.handle("root", "agent", { action: "launch", name: "inner", model: "anthropic/claude-test", brief: "x", access: { read: ["."] } }), /strictly inside a sandboxed member's writable directory/);
+    await assert.rejects(t.handle("root", "agent", { action: "launch", name: "inner", model: "anthropic/claude-test", brief: "x", access: { read: ["."] } }), /strictly inside a sandboxed teammate's writable directory/);
     assert.equal(containers(t.store.dir), "");
   } finally { await t.close(); execFileSync("docker", ["rm", "-f", other]); rmSync(root, { recursive: true, force: true }); }
 });
