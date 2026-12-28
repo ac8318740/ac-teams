@@ -1,5 +1,5 @@
-// Trusted bootstrap inside a member container. It exposes the parent's egress proxy on loopback, then waits for the
-// parent to verify the container's mounts before running any member code (Pi, extensions, project files).
+// Trusted bootstrap inside a teammate container. It exposes the parent's egress proxy on loopback, then waits for the
+// parent to verify the container's mounts before running any teammate code (Pi, extensions, project files).
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { request } from "node:http";
@@ -20,7 +20,7 @@ server.listen(launch.port, "127.0.0.1", () => {
     let body = "";
     response.on("data", chunk => { body += chunk; });
     response.on("end", () => {
-      if (response.statusCode !== 200 || body !== "go") fail("the parent did not release this member");
+      if (response.statusCode !== 200 || body !== "go") fail("the parent did not release this teammate");
       const child = spawn(launch.command, launch.args, { env: launch.env, stdio: "inherit" });
       for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
       process.on("SIGINT", () => {}); // The terminal already delivers Ctrl+C to Pi's process group.

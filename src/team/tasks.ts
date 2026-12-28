@@ -140,7 +140,7 @@ export function task(state: TeamState, actor: string, args: TaskArgs): TaskView 
     delete task.owner;
   } else if (args.action === "reopen") {
     requireValue(task.status === "done", "Only done tasks can be reopened");
-    requireValue(!task.owner || task.owner === actor || isMain(state.members[actor]), "Only the owner or a main session can reopen an owned task");
+    requireValue(!task.owner || task.owner === actor || isMain(state.members[actor]), "Only the owner or a main teammate can reopen an owned task");
     const dependents = Object.values(state.tasks).filter(other => (other.dependencies.includes(task.id) && other.status !== "todo") || ((other.completionDependencies ?? []).includes(task.id) && other.status === "done"));
     requireValue(dependents.length === 0, `Cannot reopen task with active or done dependents: ${dependents.map(t => t.id).join(", ")}`);
     task.status = "todo";

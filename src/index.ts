@@ -19,7 +19,7 @@ export default function teams(pi: ExtensionAPI) {
     if (!loadedPaths || !context) throw new Error("Cannot observe this Pi runtime's loaded extensions. Preset launches are disabled; reload on a supported stock Pi version.");
     return extensionInventory(context.cwd, undefined, loadedPaths.filter(path => path !== extension));
   };
-  pi.registerFlag("teams-limit", { description: "Explicit maximum live ac-teams members (default 10, idle members count)", type: "string" });
+  pi.registerFlag("teams-limit", { description: "Explicit maximum live ac-teams sub teammates (default 10, idle sub teammates count)", type: "string" });
   pi.registerFlag("teams-depth", { description: "Maximum descendant depth (root is 0, default 2)", type: "string" });
   pi.registerFlag("teams-project-config", { description: "Trust .pi/ac-teams.json policy in the current project", type: "boolean", default: false });
   const session = createSession(pi, extension, () => loadedPaths, parentInventory, {

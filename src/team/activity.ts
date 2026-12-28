@@ -17,7 +17,7 @@ export function assistantEvent(message: unknown): { type: string; text: string }
   return text ? { type: "summary", text } : undefined;
 }
 
-/** Converts member events into visible state and ancestor attention. */
+/** Converts teammate events into visible state and ancestor attention. */
 export class TeamActivity {
   readonly statuses = new Map<string, { busy: boolean; blocked: boolean }>();
   private store: Store;
@@ -41,7 +41,7 @@ export class TeamActivity {
       const owner = state.members[id];
       const members = liveMembers(this.store).filter(member => member.status !== "stopping" && isDescendant(state, member.id, id));
       const next = {
-        busy: !!owner && isLive(owner) && owner.status !== "stopping" && owner.attention !== "handoff" && members.some(member => member.status === "starting" || member.status === "busy"),
+        busy: !!owner && isLive(owner) && owner.status !== "stopping" && members.some(member => member.status === "starting" || member.status === "busy"),
         blocked: members.some(member => member.needsInput),
       };
       const previous = this.statuses.get(id);
@@ -66,12 +66,11 @@ export class TeamActivity {
       current.modelName = event.modelName;
       current.contextUsage = event.contextUsage ?? undefined;
     }
-    else if (event.type === "agent_start") { current.status = "busy"; current.activity = "Working"; delete current.error; delete current.summary; if (current.attention === "handoff") delete current.attention; }
+    else if (event.type === "agent_start") { current.status = "busy"; current.activity = "Working"; delete current.error; delete current.summary; }
     else if (event.type === "agent_settled") { delete current.needsInput; current.status = "idle"; current.activity = current.error ? "Model request failed" : current.summary || "Available for follow-up"; }
     else if (event.type === "activity") current.activity = event.text;
     else if (event.type === "summary") current.summary = event.text?.slice(0, 500);
     else if (event.type === "model_error") current.error = event.text || "Model request failed";
-    if (["summary", "model_error", "cancelled"].includes(event.type)) current.attention = "handoff";
     if (!isDeepStrictEqual(member, current)) {
       this.store.update(next => { next.members[actor] = structuredClone(current); });
       this.publish();
@@ -79,7 +78,7 @@ export class TeamActivity {
     }
     if (event.type === "model_error" && !isMain(member) && member.status !== "stopping") {
       const recipient = member.parent && isLive(this.store.state.members[member.parent]) ? member.parent : this.self;
-      this.store.message(actor, { action: "send", recipients: [recipient], summary: `Member ${actor} model error: ${event.text || "Model request failed"}` });
+      this.store.message(actor, { action: "send", recipients: [recipient], summary: `Teammate ${actor} model error: ${event.text || "Model request failed"}` });
       this.protocol.notify(recipient);
     }
   }

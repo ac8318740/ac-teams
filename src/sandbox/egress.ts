@@ -5,13 +5,13 @@ import { chmodSync, unlinkSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 
 /**
- * Outbound policy for a sandboxed member. `allow` undefined means any public destination; otherwise only matching
- * destinations. The member's model provider is always reachable so Pi can run; that endpoint still receives whatever
- * the member sends it.
+ * Outbound policy for a sandboxed teammate. `allow` undefined means any public destination; otherwise only matching
+ * destinations. The teammate's model provider is always reachable so Pi can run; that endpoint still receives whatever
+ * the teammate sends it.
  */
 export interface NetworkPolicy { allow?: string[] }
 export const egressPort = 3128;
-// Each tunnel holds two descriptors in the parent (Main's Pi), so one member cannot exhaust them.
+// Each tunnel holds two descriptors in the parent (Main's Pi), so one teammate cannot exhaust them.
 export const maxEgressConnections = 256;
 
 // Entries: "host", "*.host" (subdomains only), each optionally ":port". Without a port, an entry allows 80 and 443.
@@ -34,7 +34,7 @@ export function allowed(policy: NetworkPolicy, host: string, port: number): bool
 /** Throws unless the child's policy allows nothing the parent's does not. */
 export function assertNetworkNarrower(parent: NetworkPolicy, child: NetworkPolicy): void {
   if (parent.allow === undefined) return;
-  if (child.allow === undefined) throw new Error("A member with restricted network access cannot launch one with public access");
+  if (child.allow === undefined) throw new Error("A teammate with restricted network access cannot launch one with public access");
   for (const text of child.allow) {
     const entry = parseEntry(text);
     const ok = parent.allow.some(parentText => {
@@ -43,7 +43,7 @@ export function assertNetworkNarrower(parent: NetworkPolicy, child: NetworkPolic
       if (outer.wildcard) return (entry.wildcard && entry.host === outer.host) || entry.host.endsWith("." + outer.host);
       return !entry.wildcard && entry.host === outer.host;
     });
-    if (!ok) throw new Error(`Network access to ${text} exceeds the requesting member's access`);
+    if (!ok) throw new Error(`Network access to ${text} exceeds the requesting teammate's access`);
   }
 }
 
@@ -83,7 +83,7 @@ export function parseAuthority(authority: string, defaultPort?: number): { host:
   return { host, port };
 }
 
-/** One member's outbound proxy on a private Unix socket: HTTP CONNECT and plain HTTP forwarding to public addresses only. */
+/** One teammate's outbound proxy on a private Unix socket: HTTP CONNECT and plain HTTP forwarding to public addresses only. */
 export class Egress {
   readonly socket: string;
   private server: Server;
@@ -100,7 +100,7 @@ export class Egress {
     this.server.on("connect", (req, client: Socket, head: Buffer) => void this.tunnel(req, client, head).catch(() => client.destroy()));
     this.server.on("connection", socket => { if (this.sockets.size >= maxEgressConnections) return socket.destroy(); this.sockets.add(socket); socket.once("close", () => this.sockets.delete(socket)); });
   }
-  /** `start` resolves true once the member's mounts are verified; the bridge waits on it before running any member code. */
+  /** `start` resolves true once the teammate's mounts are verified; the bridge waits on it before running any teammate code. */
   static async open(socket: string, policy: NetworkPolicy, model: { host: string; port: number }, start: Promise<boolean>, lookup = systemLookup, isPublic = reachable): Promise<Egress> {
     if (Buffer.byteLength(socket) > 107) throw new Error(`Egress socket path is too long: ${socket}`);
     const egress = new Egress(socket, policy, model, start, lookup, isPublic);
@@ -178,7 +178,7 @@ export class Egress {
   }
 }
 
-/** Providers whose current-token auth ac-teams can hand to a member; the endpoint stays reachable under any policy. */
+/** Providers whose current-token auth ac-teams can hand to a teammate; the endpoint stays reachable under any policy. */
 export const providerRoutes: Record<string, { api: string; baseUrl: string }> = {
   anthropic: { api: "anthropic-messages", baseUrl: "https://api.anthropic.com" },
   openai: { api: "openai-responses", baseUrl: "https://api.openai.com/v1" },

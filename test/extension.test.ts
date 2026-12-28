@@ -376,7 +376,7 @@ test("team tools guide solo planning and task-backed delegation without tracking
     const agentGuidance = f.tools.get("team_agent")!.promptGuidelines!.join(" ");
     assert.match(agentGuidance, /Check team_agent list resources before adding concurrency/);
     assert.match(agentGuidance, /advisory, not a memory reservation or capacity guarantee/);
-    assert.match(agentGuidance, /Stop each member once it goes idle unless you will send it more work within a couple of minutes/);
+    assert.match(agentGuidance, /Stop each sub teammate once it goes idle unless you will send it more work within a couple of minutes/);
     assert.doesNotMatch(agentGuidance, /Sequence launches/);
     assert.match(agentGuidance, /Analysis defaults to auto/);
     assert.match(agentGuidance, /Choose analysis: separate.*uncertain compatibility/);
@@ -523,7 +523,7 @@ test("agent results are short, count stopped members, and keep full records for 
     const { seen, details } = await call({ action: "list" });
     assert.equal(seen.stopped, 2);
     assert.deepEqual(seen.members.map((member: { id: string }) => member.id), ["root", ids[2]]);
-    assert.equal(seen.members[0].sessionId, f.id, "handoffs can verify a joined main session");
+    assert.equal(seen.members[0].sessionId, f.id, "handoffs can verify a joined main teammate");
     assert.equal(seen.members[1].extensions, undefined);
     assert.equal((details.members as unknown[]).length, 4);
     const stopped = (await call({ action: "list", stopped: true })).seen;
@@ -535,16 +535,34 @@ test("agent results are short, count stopped members, and keep full records for 
   } finally { await f.close(); }
 });
 
+test("a launched main teammate joins from its command; other sessions sharing that environment do not", async () => {
+  const f = fixture();
+  const join = (session: string) => Object.assign(process.env, { AC_TEAMS_JOIN: seedTeam(f), AC_TEAMS_JOIN_MEMBER: "second", AC_TEAMS_JOIN_SESSION: session });
+  try {
+    join("another-session");
+    await f.event("session_start");
+    assert.equal(f.entries.length, 0, "a new session or a Pi started from its shell stays out of the team");
+    await f.event("session_shutdown");
+    join(f.id);
+    f.approve(true);
+    await f.event("session_start");
+    assert.deepEqual((f.entries[0] as { data: unknown }).data, { team: process.env.AC_TEAMS_JOIN, member: "second" });
+    const status = await f.execute("team_agent", { action: "list" }) as { members: { id: string; status: string }[] };
+    assert.equal(status.members.find(member => member.id === "second")?.status, "idle");
+  } finally { for (const key of ["AC_TEAMS_JOIN", "AC_TEAMS_JOIN_MEMBER", "AC_TEAMS_JOIN_SESSION"]) delete process.env[key]; await f.close(); }
+});
+
 test("agent tool passes notices through and keeps the stopped filter from older coordinators", async () => {
   const requests: unknown[] = [], tools = new Map<string, ToolDefinition>();
   const notice = "main-2 runs in tmux; attach with: tmux -S t.sock attach -t second";
-  const handle = async (_operation: string, args: { action: string }) => { requests.push(args); return args.action === "resume" ? notice : { members: [] }; };
+  const handle = async (_operation: string, args: { action: string }) => { requests.push(args); return args.action === "resume" ? notice : args.action === "launch" ? { id: "third", role: "main", notice } : { members: [] }; };
   // SAFETY: registration and team_agent use only these host and session members.
   registerTools({ registerTool(tool: ToolDefinition) { tools.set(tool.name, tool); } } as unknown as ExtensionAPI, { handle, memberLabels: () => new Map(), memberId: () => "root", notices: { sent: 0 } } as unknown as Parameters<typeof registerTools>[1], async () => { throw new Error("Unused"); });
   const call = async (args: unknown) => (await tools.get("team_agent")!.execute("call", args, new AbortController().signal, undefined, {} as ExtensionToolContext)).content[0] as { text: string };
   assert.equal(JSON.parse((await call({ action: "resume", id: "second", brief: "Continue" })).text), notice);
+  assert.equal(JSON.parse((await call({ action: "launch", name: "third", main: true, brief: "Go", model: "test/model" })).text).notice, notice, "the tmux attach command reaches the agent");
   await call({ action: "list", stopped: true });
-  assert.deepEqual(requests[1], { action: "list" });
+  assert.deepEqual(requests[2], { action: "list" });
 });
 
 test("history returns the newest posts unless a cursor asks to read forward", async () => {
@@ -637,19 +655,19 @@ test("tool wiring refuses malformed requests and preserves task acceptance check
   } finally { await f.close(); }
 });
 
-/** Writes a team where this session is the main session "second", beside the creator and one stopped member. */
+/** Writes a team where this session is the main teammate "second", beside the creator and one stopped member. */
 function seedTeam(f: ReturnType<typeof fixture>, sessionId = f.id, cwd = f.home) {
   const team = randomUUID();
-  const store = new Store({ version: 5, id: team, key: randomUUID(), limit: 10, depth: 2, tasks: {}, messages: [], members: {
+  const store = new Store({ version: 6, id: team, key: randomUUID(), limit: 10, depth: 2, tasks: {}, messages: [], members: {
     root: { id: "root", role: "main", depth: 0, token: "a", cwd, status: "stopped", notified: 0, sessionId: randomUUID() },
     second: { id: "second", name: "main-2", role: "main", depth: 0, token: "b", cwd, status: "stopped", notified: 0, sessionId },
-    w1: { id: "w1", name: "worker", role: "member", parent: "root", depth: 1, token: "c", cwd, status: "stopped", notified: 0 },
+    w1: { id: "w1", name: "worker", role: "sub", parent: "root", depth: 1, token: "c", cwd, status: "stopped", notified: 0 },
   } }, teamsHome());
   store.close();
   return team;
 }
 
-test("a resumed main session with no coordinator offers takeover; declining turns team tools off", async () => {
+test("a resumed main teammate with no coordinator offers takeover; declining turns team tools off", async () => {
   const f = fixture();
   try {
     const team = seedTeam(f);
@@ -663,7 +681,7 @@ test("a resumed main session with no coordinator offers takeover; declining turn
   } finally { await f.close(); }
 });
 
-test("accepting takeover runs the coordinator as that main session", async () => {
+test("accepting takeover runs the coordinator as that main teammate", async () => {
   const f = fixture();
   try {
     const team = seedTeam(f);
@@ -685,11 +703,11 @@ test("/teams join refuses a session already in that team or leading a team with 
     assert.match(f.warnings.at(-1)!, /already in that team/);
     await f.execute("team_agent", { action: "launch", name: "helper", brief: "hello" });
     await f.commands.get("teams")!.handler("join", f.ctx);
-    assert.match(f.warnings.at(-1)!, /already in a team with other members/);
+    assert.match(f.warnings.at(-1)!, /already in a team with other teammates/);
   } finally { await f.close(); }
 });
 
-test("/teams join adds this session as a main session and writes the team entry", async () => {
+test("/teams join adds this session as a main teammate and writes the team entry", async () => {
   const f = fixture();
   try {
     const team = seedTeam(f, randomUUID());
@@ -803,11 +821,11 @@ test("explicit join rejects unknown, foreign, and path-like IDs without changing
     assert.match(f.warnings.at(-1)!, /already in that team/);
     await f.execute("team_agent", { action: "launch", name: "helper", brief: "hello" });
     await f.commands.get("teams")!.handler(`join ${foreign}`, f.ctx);
-    assert.match(f.warnings.at(-1)!, /already in a team with other members/);
+    assert.match(f.warnings.at(-1)!, /already in a team with other teammates/);
   } finally { await f.close(); }
 });
 
-test("reading a handoff skill anywhere appends join-first guidance with the sender's actual team", async () => {
+test("reading a handoff skill anywhere appends guidance to launch a same-team receiver as a main teammate", async () => {
   const f = fixture();
   try {
     const team = seedTeam(f, randomUUID());
@@ -820,18 +838,10 @@ test("reading a handoff skill anywhere appends join-first guidance with the send
       assert.deepEqual(patch.content[0], content[0]);
       assert.deepEqual(patch.structuredContent, structuredContent);
       const text = patch.content.at(-1)!.text;
-      assert.ok(text.includes(`/teams join ${team}`));
       assert.match(text, /Pi senders only/);
       assert.match(text, /Decide whether.*same team/);
-      assert.match(text, /shared tasks, messages, and team control/);
       assert.match(text, /standalone.*normal launch instructions and agent-kind choice/);
-      assert.match(text, /Only if.*same-team handoff.*steps/);
-      assert.match(text, /--kind pi/);
-      assert.match(text, /without.*handoff prompt/);
-      assert.match(text, /main.*sessionId/);
-      assert.match(text, /--wait/);
-      assert.match(text, /stalled/);
-      assert.match(text, /Only after.*confirm/);
+      assert.match(text, /same-team handoff.*team_agent.*main: true.*handoff prompt as its brief/);
       assert.ok(!text.includes("acstack"));
     }
   } finally { await f.close(); }
@@ -848,7 +858,6 @@ test("the handoff read hook ignores errors, other tools, and other skills", asyn
     assert.equal(existsSync(join(teamsHome(), f.id)), false, "unrelated reads must not start a team");
     await f.event("tool_result", event);
     assert.ok(existsSync(join(teamsHome(), f.id)), "a fresh sender needs a team the receiver can join");
-    assert.match(((await f.event("tool_result", event)) as { content: { text: string }[] }).content.at(-1)!.text, new RegExp(`/teams join ${f.id}`));
   } finally { await f.close(); }
 });
 
@@ -857,7 +866,7 @@ async function until(check: () => boolean) {
   while (!check()) { if (Date.now() > end) throw new Error("Condition timed out"); await delay(10); }
 }
 
-test("team pauses drive balanced Herdr attention across notification turns, final replies, reload and abort", async () => {
+test("working sub teammates drive balanced Herdr attention across notification turns, final replies, reload and abort", async () => {
   const f = fixture();
   const busy: boolean[] = [];
   f.events.on("herdr:busy", (event: { active: boolean; source: string }) => { if (event.source === "ac-teams") busy.push(event.active); });
@@ -873,10 +882,9 @@ test("team pauses drive balanced Herdr attention across notification turns, fina
     await f.event("agent_settled");
     assert.deepEqual(busy, [true], "notification-only turns retain the active worker's busy interval");
     await f.event("message_end", { message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Please approve the next step." }] } });
-    assert.deepEqual(busy, [true, false]);
-    await f.execute("team_message", { action: "wait" });
+    assert.deepEqual(busy, [true], "a final reply does not hide the working sub teammate");
     await f.event("session_shutdown");
-    assert.deepEqual(busy, [true, false, true, false], "closing balances the interval");
+    assert.deepEqual(busy, [true, false], "closing balances the interval");
     f.approve(true);
     await f.event("session_start");
     await f.execute("team_agent", { action: "list" });
@@ -885,7 +893,7 @@ test("team pauses drive balanced Herdr attention across notification turns, fina
     await f.execute("team_agent", { action: "launch", name: "other", model: "test/model", brief: "WAIT" });
     assert.equal(busy.at(-1), true);
     await f.event("message_end", { message: { role: "assistant", stopReason: "aborted", content: [] } });
-    assert.equal(busy.at(-1), false);
+    assert.equal(busy.at(-1), true);
   } finally { await f.close(); }
 });
 

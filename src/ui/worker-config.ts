@@ -43,7 +43,7 @@ export async function configureWorker(ctx: ExtensionContext, projectConfig: bool
   validateWorkerConfiguration(args.workers);
   const value = structuredClone(args.workers);
   const summary = Object.entries(value.presets).map(([name, preset]) => `${name}: ${preset.extensions === "all" ? "all parent-loaded extensions" : preset.extensions.join(", ") || "no optional extensions"}${preset.heapMb ? `; heap ${preset.heapMb} MB` : ""}`).join("\n");
-  if (!await ctx.ui.confirm("Save worker extension policy?", `Scope: ${args.scope}\nDefault: ${value.defaultPreset ?? "none"}\nRequired: ${value.required.join(", ") || "none"}\n${summary}\nConfirm required includes every safety/provider extension your workers need. Selected code runs with the member's access. New launches use this policy; resumes keep saved IDs. No installed extensions are changed.`)) return { saved: false };
+  if (!await ctx.ui.confirm("Save worker extension policy?", `Scope: ${args.scope}\nDefault: ${value.defaultPreset ?? "none"}\nRequired: ${value.required.join(", ") || "none"}\n${summary}\nConfirm required includes every safety/provider extension your workers need. Selected code runs with the teammate's access. New launches use this policy; resumes keep saved IDs. No installed extensions are changed.`)) return { saved: false };
   value.reviewed = { ...(args.scope === "user" ? user.config : effective.config)?.reviewed, ...value.reviewed, [ctx.cwd]: inventory.fingerprint };
   saveWorkerConfiguration(ctx.cwd, args.scope, value);
   return { saved: true, scope: args.scope, ...workerConfiguration(ctx.cwd, projectAllowed) };

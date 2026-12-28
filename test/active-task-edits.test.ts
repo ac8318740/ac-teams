@@ -8,7 +8,7 @@ import type { TaskArgs, TaskView, TeamState, WatchResult } from "../src/types.ts
 
 function fixture(t: test.TestContext) {
   const home = mkdtempSync(join(tmpdir(), "ac-active-edits-"));
-  const initial: TeamState = { version: 5, id: "team", key: "key", limit: 5, depth: 3, tasks: {}, messages: [], members: Object.fromEntries(["root", "owner", "dependent", "subscriber", "unrelated"].map(id => [id, { id, role: id === "root" ? "main" : "member", depth: 0, token: id, cwd: home, status: "idle", notified: 0 }])) };
+  const initial: TeamState = { version: 6, id: "team", key: "key", limit: 5, depth: 3, tasks: {}, messages: [], members: Object.fromEntries(["root", "owner", "dependent", "subscriber", "unrelated"].map(id => [id, { id, role: id === "root" ? "main" : "sub", depth: 0, token: id, cwd: home, status: "idle", notified: 0 }])) };
   const store = new Store(initial, home);
   t.after(() => { store.close(); rmSync(home, { recursive: true, force: true }); });
   const create = (title = "Work", fields: Partial<TaskArgs> = {}) => store.task("root", { action: "create", title, ...fields }) as TaskView;

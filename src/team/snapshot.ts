@@ -25,19 +25,24 @@ export function taskLabel(title: string): string {
 }
 
 export function migrate(state: unknown): boolean {
-  if (!object(state) || ![1, 2, 3, 4].includes(state.version as number)) return false;
-  if (state.version !== 4) migrateRoles(state);
+  if (!object(state) || ![1, 2, 3, 4, 5].includes(state.version as number)) return false;
+  if ((state.version as number) < 4) migrateRoles(state);
   // Schema 5: a post's former text becomes its summary, unchanged.
   requireValue(Array.isArray(state.messages), "Invalid legacy messages");
   for (const message of state.messages) if (object(message) && Object.hasOwn(message, "text")) { message.summary = message.text; delete message.text; }
-  state.version = 5;
+  // Schema 6: a launched teammate's role is named sub, and the saved pane state is gone.
+  if (object(state.members)) for (const member of Object.values(state.members)) if (object(member)) {
+    if (member.role === "member") member.role = "sub";
+    delete member.attention; // Older versions saved a pane state here; the team's status is now computed.
+  }
+  state.version = 6;
   return true;
 }
 function migrateRoles(state: Record<string, unknown>): void {
   if (state.version !== 3) migrateTasks(state);
-  // Schema 4: roles replace the special root ID; the creator's record becomes a main session.
+  // Schema 4: roles replace the special root ID; the creator's record becomes a main teammate.
   const root = state.root ?? "root";
-  requireValue(object(state.members) && typeof root === "string" && Object.hasOwn(state.members, root), "Invalid legacy root member");
+  requireValue(object(state.members) && typeof root === "string" && Object.hasOwn(state.members, root), "Invalid legacy root teammate");
   for (const [key, member] of Object.entries(state.members)) if (object(member)) member.role = key === root ? "main" : "member";
   delete state.root;
   state.key = randomUUID();
@@ -63,39 +68,38 @@ function migrateTasks(state: Record<string, unknown>): void {
 export function validate(state: unknown): asserts state is TeamState {
   requireValue(object(state), "Invalid state snapshot");
   id(state.id);
-  requireValue(state.version === 5 && text(state.key) && integer(state.limit, 1) && integer(state.depth) && object(state.members) && object(state.tasks) && Array.isArray(state.messages), "Invalid state snapshot schema");
+  requireValue(state.version === 6 && text(state.key) && integer(state.limit, 1) && integer(state.depth) && object(state.members) && object(state.tasks) && Array.isArray(state.messages), "Invalid state snapshot schema");
   const members = state.members;
   const names = new Set<string>(["main", "root", ...Object.keys(members)]);
   for (const [key, member] of Object.entries(members)) {
-    requireValue(object(member) && member.id === key && text(key) && integer(member.depth) && text(member.token) && text(member.cwd) && ["starting", "busy", "idle", "stopping", "stopped", "interrupted"].includes(String(member.status)) && integer(member.notified), "Invalid state member");
+    requireValue(object(member) && member.id === key && text(key) && integer(member.depth) && text(member.token) && text(member.cwd) && ["starting", "busy", "idle", "stopping", "stopped", "interrupted"].includes(String(member.status)) && integer(member.notified), "Invalid state teammate");
     if (member.name !== undefined) {
       requireValue(text(member.name, memberNameMaxLength) && memberNamePattern.test(member.name) && !names.has(member.name), "Invalid or duplicate teammate name");
       names.add(member.name);
     }
-    requireValue(member.parent === undefined || (text(member.parent) && Object.hasOwn(members, member.parent)), "Invalid member parent");
-    for (const field of ["identity", "sessionId", "sessionFile", "error", "model", "modelName", "thinking", "activity", "summary", "provider"]) requireValue(member[field] === undefined || typeof member[field] === "string", "Invalid member field");
+    requireValue(member.parent === undefined || (text(member.parent) && Object.hasOwn(members, member.parent)), "Invalid teammate parent");
+    for (const field of ["identity", "sessionId", "sessionFile", "error", "model", "modelName", "thinking", "activity", "summary", "provider"]) requireValue(member[field] === undefined || typeof member[field] === "string", "Invalid teammate field");
     if (member.contextUsage !== undefined) {
       const usage = member.contextUsage;
-      requireValue(object(usage) && integer(usage.contextWindow, 1) && (usage.tokens === null || integer(usage.tokens)) && (usage.percent === null || typeof usage.percent === "number" && Number.isFinite(usage.percent) && usage.percent >= 0), "Invalid member context usage");
+      requireValue(object(usage) && integer(usage.contextWindow, 1) && (usage.tokens === null || integer(usage.tokens)) && (usage.percent === null || typeof usage.percent === "number" && Number.isFinite(usage.percent) && usage.percent >= 0), "Invalid teammate context usage");
     }
-    requireValue(member.role === undefined || member.role === "main" || member.role === "member", "Invalid member role");
-    requireValue(member.role !== "main" || member.parent === undefined, "A main session has no parent");
-    requireValue(member.handover === undefined || ["busy", "idle", "input"].includes(String(member.handover)), "Invalid member handover state");
-    requireValue(member.promotion === undefined || (object(member.promotion) && ["stopped", "moved", "role", "entry"].includes(String(member.promotion.step)) && text(member.promotion.sessionFile)), "Invalid member promotion");
+    requireValue(member.role === undefined || member.role === "main" || member.role === "sub", "Invalid teammate role");
+    requireValue(member.role !== "main" || member.parent === undefined, "A main teammate has no parent");
+    requireValue(member.handover === undefined || ["busy", "idle", "input"].includes(String(member.handover)), "Invalid teammate handover state");
+    requireValue(member.promotion === undefined || (object(member.promotion) && ["stopped", "moved", "role", "entry"].includes(String(member.promotion.step)) && text(member.promotion.sessionFile)), "Invalid teammate promotion");
     requireValue(member.watches === undefined || (Array.isArray(member.watches) && member.watches.length <= 100 && member.watches.every(watch => object(watch) && typeof watch.task === "string" && Object.hasOwn(state.tasks as object, watch.task) && ["message", "completed", "edited"].includes(String(watch.event)) && (watch.seq === undefined || (watch.event !== "edited" && integer(watch.seq, 1))))), "Invalid task watches");
-    requireValue(member.analysis === undefined || member.analysis === "auto" || member.analysis === "separate", "Invalid member analysis preference");
-    requireValue(member.extensions === undefined || validExtensionSelection(member.extensions), "Invalid member extension selection");
-    requireValue(member.terminal === undefined || typeof member.terminal === "boolean", "Invalid member terminal flag");
-    requireValue(member.needsInput === undefined || typeof member.needsInput === "boolean", "Invalid member input flag");
-    requireValue(member.attention === undefined || member.attention === "waiting" || member.attention === "handoff", "Invalid member attention");
-    requireValue(member.pid === undefined || integer(member.pid, 1), "Invalid member PID");
-    requireValue(member.worktree === undefined || validateWorktree(member.worktree), "Invalid member worktree");
+    requireValue(member.analysis === undefined || member.analysis === "auto" || member.analysis === "separate", "Invalid teammate analysis preference");
+    requireValue(member.extensions === undefined || validExtensionSelection(member.extensions), "Invalid teammate extension selection");
+    requireValue(member.terminal === undefined || typeof member.terminal === "boolean", "Invalid teammate terminal flag");
+    requireValue(member.needsInput === undefined || typeof member.needsInput === "boolean", "Invalid teammate input flag");
+    requireValue(member.pid === undefined || integer(member.pid, 1), "Invalid teammate PID");
+    requireValue(member.worktree === undefined || validateWorktree(member.worktree), "Invalid teammate worktree");
     const paths = (value: unknown) => Array.isArray(value) && value.every(path => typeof path === "string" && path.startsWith("/"));
     const network = (value: unknown) => { try { return object(value) && (value.allow === undefined || (Array.isArray(value.allow) && value.allow.every(entry => typeof entry === "string"))) && (validatePolicy(value), true); } catch { return false; } };
-    requireValue(member.access === undefined || (object(member.access) && paths(member.access.read) && paths(member.access.write) && network(member.access.network)), "Invalid member access");
+    requireValue(member.access === undefined || (object(member.access) && paths(member.access.read) && paths(member.access.write) && network(member.access.network)), "Invalid teammate access");
     const seen = new Set<string>([key]);
     for (let parent: unknown = member.parent; parent !== undefined;) {
-      requireValue(typeof parent === "string" && !seen.has(parent), "Cyclic member ancestry");
+      requireValue(typeof parent === "string" && !seen.has(parent), "Cyclic teammate ancestry");
       seen.add(parent);
       parent = (members[parent] as Record<string, unknown>).parent;
     }
@@ -167,7 +171,7 @@ export function readState(dir: string): TeamState {
   } finally { closeSync(fd); }
 }
 
-/** Display names for members and tasks; their IDs are distinct UUIDs, so one map names both. */
+/** Display names for teammates and tasks; their IDs are distinct UUIDs, so one map names both. */
 export function stateLabels(state: TeamState): Record<string, string> {
   return Object.fromEntries([...Object.values(state.members).map(member => [member.id, memberName(member)]), ...Object.values(state.tasks).map(task => [task.id, `#${task.number} ${task.title}`])]);
 }

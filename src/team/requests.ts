@@ -7,27 +7,28 @@ const text = Type.String({ minLength: 1, maxLength: 16000 });
 export const AgentSchema = Type.Object({
   action: Type.Union(["launch", "list", "status", "stop", "resume", "limits", "cleanup"].map(v => Type.Literal(v))),
   name: Type.Optional(Type.String({ minLength: 1, maxLength: memberNameMaxLength, pattern: memberNamePattern.source, description: "Required on launch: a unique descriptive one- or two-word lowercase name, e.g. parser or code-review. Retained on resume." })),
-  id: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: "Member ID for status, stop, resume, and cleanup." })), brief: Type.Optional(text), cwd: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })),
+  id: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: "Teammate ID for status, stop, resume, and cleanup." })), brief: Type.Optional(text), cwd: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })),
   model: Type.Optional(Type.String({ minLength: 1, maxLength: 256, description: "Launch/resume: provider/model, such as anthropic/claude-opus-4-5. Omit to use your own model." })),
   thinking: Type.Optional(Type.Union(["off", "minimal", "low", "medium", "high", "xhigh"].map(v => Type.Literal(v)))),
-  analysis: Type.Optional(Type.Union([Type.Literal("auto"), Type.Literal("separate")], { description: "Launch/resume only: auto (default) requests existing pi-lens same-workspace reuse, possibly outside this team; explicit environment opt-outs win. Choose separate for different environments or rules, uncertain compatibility, or independent analyzer state. Does not disable checks or guarantee attachment. Resume keeps the saved preference unless overridden; restricted members always use separate analysis." })),
+  analysis: Type.Optional(Type.Union([Type.Literal("auto"), Type.Literal("separate")], { description: "Launch/resume only: auto (default) requests existing pi-lens same-workspace reuse, possibly outside this team; explicit environment opt-outs win. Choose separate for different environments or rules, uncertain compatibility, or independent analyzer state. Does not disable checks or guarantee attachment. Resume keeps the saved preference unless overridden; restricted teammates always use separate analysis." })),
   extensions: Type.Optional(Type.Object({
     preset: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
     include: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 4096 }), { maxItems: 512, uniqueItems: true })),
     exclude: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 4096 }), { maxItems: 512, uniqueItems: true })),
   }, { additionalProperties: false, description: "Launch only: choose a user-configured extension preset and optional ID additions/removals before imports. Required safety/auth and coordination cannot be excluded. Omit to use the configured default, or the actual parent-loaded set if unconfigured. Full and include cannot exceed that parent set. Resume keeps saved IDs and loads current installed versions. See /teams config for IDs and configuration; do not invent a preset or silently fall back to full." })),
-  worktree: Type.Optional(Type.Boolean()), base: Type.Optional(id), target: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: "Launch with worktree only: the branch this worktree's work should merge into. Not a member ID." })),
-  stopped: Type.Optional(Type.Boolean({ description: "List only: true returns only stopped members, newest first. By default list returns the others and a stopped count." })),
+  main: Type.Optional(Type.Boolean({ description: "Launch only: true starts a main teammate in its own terminal tab. It keeps running when idle and the user can work in it directly. Omit for a sub teammate, which has no tab, reports its status through you, and stops when idle." })),
+  worktree: Type.Optional(Type.Boolean()), base: Type.Optional(id), target: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: "Launch with worktree only: the branch this worktree's work should merge into. Not a teammate ID." })),
+  stopped: Type.Optional(Type.Boolean({ description: "List only: true returns only stopped teammates, newest first. By default list returns the others and a stopped count." })),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
   depth: Type.Optional(Type.Integer({ minimum: 0, maximum: 10 })),
-  task: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: "Launch only: an existing to-do task the new member owns, with you as its delegator. Its activity reaches you; include its goal in the brief." })),
+  task: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: "Launch only: an existing to-do task the new teammate owns, with you as its delegator. Its activity reaches you; include its goal in the brief." })),
   access: Type.Optional(Type.Object({
     read: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 4096 }), { maxItems: 32 })),
     write: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 4096 }), { maxItems: 32 })),
     network: Type.Optional(Type.Object({
-      allow: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 260 }), { maxItems: 64, description: "Hosts the member may reach through its proxy: host or *.host (subdomains), optionally :port; without a port, 80 and 443. [] allows only the model provider. Omit allow for any public destination." })),
+      allow: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 260 }), { maxItems: 64, description: "Hosts the teammate may reach through its proxy: host or *.host (subdomains), optionally :port; without a port, 80 and 443. [] allows only the model provider. Omit allow for any public destination." })),
     }, { additionalProperties: false, description: "Omit to keep the requester's network access. Children can only narrow it. The model provider stays reachable." })),
-  }, { additionalProperties: false, description: "Launch only: OS-enforced directory access (Docker container). Paths are absolute or cwd-relative directories; write implies read and permits changing those live files; everything else on the host is hidden, and outbound access goes through a proxy that reaches only public addresses. Omit to inherit the requesting member's access; an unsandboxed requester then launches an unsandboxed member. Children can only narrow access. Launch fails if enforcement is unavailable; check team_agent list/limits sandbox first." })),
+  }, { additionalProperties: false, description: "Launch only: OS-enforced directory access (Docker container). Paths are absolute or cwd-relative directories; write implies read and permits changing those live files; everything else on the host is hidden, and outbound access goes through a proxy that reaches only public addresses. Omit to inherit the requesting teammate's access; an unsandboxed requester then launches an unsandboxed teammate. Children can only narrow access. Launch fails if enforcement is unavailable; check team_agent list/limits sandbox first." })),
 }, { additionalProperties: false });
 const taskFields = {
   title: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
@@ -55,7 +56,7 @@ export const MessageSchema = Type.Object({
   seq: Type.Optional(Type.Integer({ minimum: 1, description: "History/search: retrieve only this post's sequence number, shown in notices." })),
   includeDetail: Type.Optional(Type.Boolean({ description: "History/search: include full supporting detail in model output (default false). Prefer seq or task to avoid fetching unrelated evidence." })),
   tasks: Type.Optional(Type.Array(id, { maxItems: 100, uniqueItems: true, description: "Watch: register task notifications without pausing; edited persists, message/completed are one-shot. Unwatch: cancel these tasks (omit to cancel all). Wait: optionally watch their next messages before pausing; existing watches survive." })),
-  recipients: Type.Optional(Type.Array(id, { minItems: 1, maxItems: 100, uniqueItems: true, description: "Exact teammate names or member IDs." })),
+  recipients: Type.Optional(Type.Array(id, { minItems: 1, maxItems: 100, uniqueItems: true, description: "Exact teammate names or IDs." })),
   summary: Type.Optional(Type.String({ minLength: 1, maxLength: 16000, description: "Send: brief outcome, question, or update, with any required action and critical caveats, delivered directly to recipients. Put supporting evidence, file references, and check-by-check results in detail." })),
   detail: Type.Optional(Type.String({ minLength: 1, maxLength: 16000, description: "Send: optional supporting evidence, checks run, file references, and fuller limitations, read only when needed." })),
   task: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: "Send: link an existing task; its owner and delegator receive the post. History/search: filter to this task." })),
@@ -93,6 +94,6 @@ export function validate(operation: string, value: unknown): void {
     if (args.action !== "launch" && args.action !== "resume" && (value as { analysis?: unknown }).analysis !== undefined) throw new Error("Analysis can only be set on launch or resume");
     if (args.action !== "launch" && (value as { extensions?: unknown }).extensions !== undefined) throw new Error("Extensions can only be selected on launch; resume keeps saved IDs");
     if (args.action !== "launch" && (value as { task?: unknown }).task !== undefined) throw new Error("A task can only be assigned on launch");
-    if (args.action !== "launch" && (value as { access?: unknown }).access !== undefined) throw new Error("Access can only be set on launch; resume keeps the member's access");
+    if (args.action !== "launch" && (value as { access?: unknown }).access !== undefined) throw new Error("Access can only be set on launch; resume keeps the teammate's access");
   }
 }

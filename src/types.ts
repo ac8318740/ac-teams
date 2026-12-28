@@ -45,14 +45,12 @@ export interface Member {
   summary?: string;
   terminal?: boolean;
   needsInput?: boolean;
-  /** Pane attention is separate from this member's execution status. */
-  attention?: "waiting" | "handoff";
   access?: Access;
-  /** Provider fixed at an enforced member's first launch; member telemetry cannot change it. */
+  /** Provider fixed at an enforced teammate's first launch; teammate telemetry cannot change it. */
   provider?: string;
-  /** Authority: a main session or a member. Absent once a main session has left the team. */
-  role?: "main" | "member";
-  /** State recorded when the coordinator owner stopped this member; the next owner's resume pass consumes it. */
+  /** Authority: a main teammate or a sub teammate. Absent once a main teammate has left the team. */
+  role?: "main" | "sub";
+  /** State recorded when the coordinator owner stopped this teammate; the next owner's resume pass consumes it. */
   handover?: "busy" | "idle" | "input";
   /** Notifications survive unrelated turns; edited subscriptions persist until cancelled. */
   watches?: TaskWatch[];
@@ -63,7 +61,7 @@ export const memberNameMaxLength = 40;
 export const memberNamePattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)?(?![\s\S])/;
 export function memberName(member: Pick<Member, "id" | "name">): string { return member.id === "root" ? "Main" : member.name ?? member.id; }
 export function isMain(member: Pick<Member, "role"> | undefined): boolean { return member?.role === "main"; }
-/** Mains control every member and other mains; members control only their descendants, never a main. */
+/** Main teammates control every sub teammate and each other; sub teammates control only their descendants, never a main teammate. */
 export function canControl(state: TeamState, actor: string, id: string): boolean {
   const target = state.members[id];
   return !!target && id !== actor && (isMain(state.members[actor]) ? target.role !== undefined : !isMain(target) && isDescendant(state, id, actor));
@@ -115,9 +113,9 @@ export interface Message {
   time: string;
 }
 export interface TeamState {
-  version: 5;
+  version: 6;
   id: string;
-  /** Lets an unsandboxed session of the same user add itself as a main session. */
+  /** Lets an unsandboxed session of the same user add itself as a main teammate. */
   key: string;
   limit: number;
   depth: number;
@@ -184,19 +182,21 @@ export interface AgentArgs {
   thinking?: string;
   analysis?: "auto" | "separate";
   extensions?: ExtensionChoice;
+  /** Launch: a main teammate in its own terminal tab instead of a sub teammate. */
+  main?: boolean;
   worktree?: boolean;
   base?: string;
   target?: string;
   limit?: number;
   depth?: number;
   access?: AccessRequest;
-  /** Launch: an existing task the new member owns, with the requester as its delegator. */
+  /** Launch: an existing task the new teammate owns, with the requester as its delegator. */
   task?: string;
 }
 export interface UserAction {
   action: "task_request" | "feedback" | "resume" | "promote" | "leave";
   id?: string;
-  /** Promote: the user approved running a sandboxed member with full access. */
+  /** Promote: the user approved running a sandboxed teammate with full access. */
   confirmed?: boolean;
   text?: string;
   model?: string;

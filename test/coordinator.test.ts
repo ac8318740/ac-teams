@@ -16,6 +16,7 @@ import { Coordinator, taskRequestGuidance, type CoordinatorOptions } from "../sr
 import { assistantEvent } from "../src/team/activity.ts";
 import { Connection } from "../src/team/connection.ts";
 import { TeamProtocol } from "../src/team/protocol.ts";
+import { migrate, validate } from "../src/team/snapshot.ts";
 import { saveWorkerConfiguration } from "../src/settings/config.ts";
 import { extensionInventory } from "../src/settings/worker-extensions.ts";
 import { mkdirSync } from "node:fs";
@@ -119,7 +120,7 @@ for (const interactive of [false, true]) test(`members cannot report directly to
     const member = await f.team.handle("root", "agent", launch) as { pid: number };
     const env = readFileSync(`/proc/${member.pid}/environ`, "utf8").split("\0");
     assert.ok(env.includes("HERDR_ENV=0"));
-    assert.ok(env.includes("ACSTACK_AGENT_ROLE=member"), "ACStack hooks see a member, not a main session");
+    assert.ok(env.includes("ACSTACK_AGENT_ROLE=member"), "ACStack hooks see a member, not a main teammate");
   } finally { await f.close(); if (previous === undefined) delete process.env.HERDR_ENV; else process.env.HERDR_ENV = previous; }
 });
 
@@ -210,7 +211,7 @@ test("team attention aggregates busy members and questions, and clears on settle
   } finally { await f.close(); }
 });
 
-test("an explicit team pause survives notification turns, but final replies and cancellation yield to the user", async () => {
+test("working sub teammates keep their parent working through its turns, final replies, and cancellation", async () => {
   const f = await setup();
   const busy = () => f.states.filter(state => state.kind === "busy").at(-1)?.active ?? false;
   try {
@@ -226,9 +227,14 @@ test("an explicit team pause survives notification turns, but final replies and 
     f.team.recordEvent("root", { type: "agent_settled" });
     assert.equal(busy(), true, "an unrelated notification-only turn must not flash done");
     f.team.recordEvent("root", { type: "summary", text: "Should I continue?" });
-    assert.equal(busy(), false, "ordinary final replies hand control to the user without parsing words");
-    await f.team.handle("root", "message", { action: "wait" });
+    assert.equal(busy(), true, "a final reply does not hide a sub teammate that is still working");
     f.team.recordEvent("root", { type: "cancelled" });
+    assert.equal(busy(), true);
+    const saved = structuredClone(f.team.store.state) as unknown as { version: number; members: Record<string, { attention?: string }> };
+    saved.version = 5; saved.members.root.attention = "handoff";
+    migrate(saved); validate(saved);
+    assert.equal(saved.members.root.attention, undefined, "teams saved with a pane state still load");
+    await f.team.stopTree("root");
     assert.equal(busy(), false);
   } finally { await f.close(); }
 });
@@ -314,11 +320,10 @@ test("attention snapshots follow each parent's subtree, including grandchildren 
     f.team.recordEvent(grandchild.id, { type: "blocked", active: true });
     await until(() => snapshots.at(-1)?.blocked === true);
     f.team.recordEvent(main.id, { type: "summary", text: "Please check the proposed API." });
-    await until(() => snapshots.at(-1)?.busy === false);
-    assert.equal(snapshots.at(-1)?.blocked, true, "question-tool attention still takes precedence");
+    assert.equal(rootBusy(), false);
     f.team.recordEvent(grandchild.id, { type: "blocked", active: false });
-    f.team.recordEvent(main.id, { type: "agent_start" });
-    await until(() => snapshots.at(-1)?.busy === true);
+    await until(() => snapshots.at(-1)?.blocked === false);
+    assert.equal(snapshots.at(-1)?.busy, true, "a final reply does not hide the working grandchild");
     await f.team.stopTree(child.id);
     await until(() => snapshots.at(-1)?.busy === false);
   } finally { connection?.close(); await f.close(); }
@@ -548,7 +553,7 @@ test("forged tokens, extra fields, and unauthenticated connections cannot mutate
     await assert.rejects(bad.request("message", { action: "send", summary: "forged" }), /disconnected/);
     bad.close();
     await assert.rejects(f.team.handle("root", "message", { action: "send", summary: "test", injected: true }), /Invalid/);
-    await assert.rejects(f.team.handle(member.id, "agent", { action: "limits", limit: 1 }), /main session/);
+    await assert.rejects(f.team.handle(member.id, "agent", { action: "limits", limit: 1 }), /main teammate/);
     assert.equal(f.team.store.state.messages.filter(message => !/is idle and/.test(message.summary)).length, 0);
     const status = JSON.stringify(await f.team.handle("root", "agent", { action: "list" }));
     assert.equal(status.includes(member.token), false);
@@ -863,7 +868,7 @@ test("creator resume failure reports Main fallback, while headless roots reject 
 
 test("full-size user text survives task envelopes, transport and recovery; stopping creators fall back", async () => {
   const f = await setup(2, 2, true);
-  const member = { id: "creator", role: "member" as const, parent: "root", depth: 1, token: randomUUID(), cwd: f.home, status: "idle" as const, notified: 0 };
+  const member = { id: "creator", role: "sub" as const, parent: "root", depth: 1, token: randomUUID(), cwd: f.home, status: "idle" as const, notified: 0 };
   f.team.store.update(state => { state.members[member.id] = member; });
   const reader = new Connection(f.team.socketPath, member.id, member.token);
   try {
@@ -921,7 +926,7 @@ test("enforced access fails closed, cannot be escalated by a sandboxed member, a
     await assert.rejects(f.team.handle(worker.id, "agent", { ...launch, name: "plain", cwd: "/" }), /cwd must be inside/);
     await assert.rejects(f.team.handle(worker.id, "agent", { ...launch, name: "inherit" }), /Enforced access is unavailable/);
     await assert.rejects(f.team.handle(worker.id, "agent", { ...launch, name: "tree", worktree: true }), /Worktrees cannot be combined/);
-    await assert.rejects(f.team.handle(worker.id, "ui", { action: "resume", id: worker.id }), /Sandboxed members cannot send user team actions/);
+    await assert.rejects(f.team.handle(worker.id, "ui", { action: "resume", id: worker.id }), /Sandboxed teammates cannot send user team actions/);
     const env = readFileSync(`/proc/${f.team.store.state.members[worker.id].pid}/environ`, "utf8").split("\0");
     assert.ok(env.includes('AC_TEAMS_ACCESS={"enforced":false}'));
   } finally { await f.close(); }
@@ -948,8 +953,8 @@ test("network access is inherited when omitted and can only narrow", async () =>
   } finally { await f.close(); }
 });
 
-// Session roles: main sessions, promotion, joining, leaving, and coordinator handover.
-/** Connects a main session as a coordinator client, answering shutdown commands like a real session. */
+// Session roles: main teammates, promotion, joining, leaving, and coordinator handover.
+/** Connects a main teammate as a coordinator client, answering shutdown commands like a real session. */
 async function mainClient(team: Coordinator, id: string) {
   const member = team.store.state.members[id];
   const link = new Connection(team.socketPath, id, member.token);
@@ -988,7 +993,7 @@ test("joined mains cannot reuse a stale loaded ceiling after missing or malforme
 
 const lines = (file: string) => readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>);
 
-test("a main session's environment drops member identity and Herdr opt-out", () => {
+test("a main teammate's environment drops member identity and Herdr opt-out", () => {
   const env = mainEnv({ PATH: "/bin", HOME: "/h", ACSTACK_AGENT_ROLE: "member", AC_TEAMS_SOCKET: "s", AC_TEAMS_TOKEN: "t", HERDR_ENV: "0", TMUX: "x" });
   assert.deepEqual(env, { PATH: "/bin", HOME: "/h" });
   assert.equal(mainEnv({ HERDR_ENV: "1" }).HERDR_ENV, "1", "a real Herdr session keeps its marker");
@@ -1005,7 +1010,7 @@ test("promotion keeps the session, moves the transcript to the top-level folder,
     await until(() => f.team.store.state.members[member.id].status === "idle");
     const original = f.team.store.state.members[member.id].sessionFile!;
     const result = await f.team.handle("root", "ui", { action: "promote", id: member.id });
-    assert.match(String(result), /Promoted worker to a main session/);
+    assert.match(String(result), /Promoted worker to a main teammate/);
     const promoted = f.team.store.state.members[member.id];
     const target = join(f.team.store.dir, "sessions", basename(original));
     assert.equal(promoted.role, "main");
@@ -1019,11 +1024,43 @@ test("promotion keeps the session, moves the transcript to the top-level folder,
     assert.ok((await SessionManager.list(f.home, dirname(target))).some(session => session.id === member.sessionId), "Pi's session list shows the promoted transcript");
     assert.deepEqual(launched[0].command.slice(-2), ["--session", target]);
     assert.ok(!Object.keys(launched[0].env).some(key => key.startsWith("AC_TEAMS_") || key === "ACSTACK_AGENT_ROLE"));
-    // The nested member keeps running, moves up a level, and stays under every main session's control.
+    // The nested member keeps running, moves up a level, and stays under every main teammate's control.
     assert.equal(f.team.store.state.members[nested.id].status, "idle");
     assert.equal(f.team.store.state.members[nested.id].depth, 1);
-    await assert.rejects(f.team.handle("root", "ui", { action: "promote", id: member.id }), /Only a member/);
+    await assert.rejects(f.team.handle("root", "ui", { action: "promote", id: member.id }), /Only a sub teammate/);
     await f.team.handle("root", "agent", { action: "stop", id: nested.id });
+  } finally { await f.close(); }
+});
+
+test("launching a main teammate records it before it starts, gives it the brief and task, and lets it join", async () => {
+  const f = await setup(4, 3, true);
+  const launched: { name: string; cwd: string; command: string[]; env: Record<string, string>; nest?: boolean }[] = [];
+  f.options.launchMain = async spec => { launched.push(spec); return "opened"; };
+  try {
+    const task = await f.team.handle("root", "task", { action: "create", title: "Carry on" }) as { id: string };
+    const result = await f.team.handle("root", "agent", { ...launch, name: "stream", main: true, brief: "- HANDOFF", task: task.id }) as { id: string; sessionId: string; role: string };
+    const record = f.team.store.state.members[result.id];
+    assert.deepEqual([result.role, record.role, record.name, record.status, record.parent, record.depth], ["main", "main", "stream", "starting", undefined, 0]);
+    assert.equal(f.team.store.state.tasks[task.id].owner, result.id);
+    const { command, env } = launched[0];
+    assert.deepEqual(command.slice(0, 4), ["env", `AC_TEAMS_JOIN=${f.team.store.state.id}`, `AC_TEAMS_JOIN_MEMBER=${result.id}`, `AC_TEAMS_JOIN_SESSION=${result.sessionId}`]);
+    assert.equal(command[command.indexOf("--session-id") + 1], result.sessionId);
+    assert.match(command.at(-1)!, /^You are stream, a main teammate[^]*\n\n- HANDOFF$/, "Pi would read a brief's leading - or @ as an option or a file");
+    assert.ok(!Object.keys(env).some(key => key.startsWith("AC_TEAMS_") || key === "ACSTACK_AGENT_ROLE"));
+    assert.equal(f.team.live().length, 0, "a main teammate does not count against the sub teammate ceiling");
+    await assert.rejects(f.team.handle("root", "agent", { ...launch, name: "stream", main: true, brief: "AGAIN" }), /already in use/);
+    f.options.launchMain = async () => { throw new Error("no terminal"); };
+    const second = await f.team.handle("root", "task", { action: "create", title: "Other" }) as { id: string };
+    await assert.rejects(f.team.handle("root", "agent", { ...launch, name: "lost", main: true, brief: "X", task: second.id }), /no terminal/);
+    assert.ok(!Object.values(f.team.store.state.members).some(member => member.name === "lost"), "a failed launch leaves no record");
+    assert.equal(f.team.store.state.tasks[second.id].owner, undefined);
+    f.options.launchMain = async () => "opened";
+    f.options.joinTimeoutMs = 20;
+    await f.team.handle("root", "agent", { ...launch, name: "silent", main: true, brief: "X", task: second.id });
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.ok(!Object.values(f.team.store.state.members).some(member => member.name === "silent"), "a main teammate that never joins gives up its name");
+    assert.equal(f.team.store.state.tasks[second.id].owner, undefined, "and its task");
+    assert.equal(f.team.store.state.members[result.id].status, "starting", "an earlier launch keeps its own deadline");
   } finally { await f.close(); }
 });
 
@@ -1052,14 +1089,14 @@ for (const step of ["stopped", "moved", "role", "entry"]) test(`a promotion fail
     const original = f.team.store.state.members[member.id].sessionFile!;
     await assert.rejects(f.team.handle("root", "ui", { action: "promote", id: member.id }), new RegExp(`injected at ${step}`));
     const after = f.team.store.state.members[member.id];
-    assert.deepEqual([after.role, after.status, after.parent, after.depth, after.sessionFile, after.promotion], ["member", "stopped", "root", 1, original, undefined]);
+    assert.deepEqual([after.role, after.status, after.parent, after.depth, after.sessionFile, after.promotion], ["sub", "stopped", "root", 1, original, undefined]);
     assert.match(after.error!, /Promotion failed/);
     assert.ok(existsSync(original) && !existsSync(join(f.team.store.dir, "sessions", basename(original))));
-    if (step === "entry") assert.equal((lines(original).at(-1)!.data as { left?: boolean }).left, true, "the transcript no longer claims a main-session role");
+    if (step === "entry") assert.equal((lines(original).at(-1)!.data as { left?: boolean }).left, true, "the transcript no longer claims a main-teammate role");
   } finally { await f.close(); }
 });
 
-test("main sessions control members and each other; members cannot touch a main session", async () => {
+test("main teammates control members and each other; members cannot touch a main teammate", async () => {
   const f = await setup(10, 2, true);
   const launched: string[] = [];
   let shutdown = 0;
@@ -1071,15 +1108,15 @@ test("main sessions control members and each other; members cannot touch a main 
     let client = await mainClient(f.team, second.id);
     assert.equal(f.team.store.state.members[second.id].status, "idle");
     const member = await f.team.handle("root", "agent", launch) as { id: string };
-    await assert.rejects(f.team.handle(member.id, "agent", { action: "stop", id: second.id }), /Only a main session or a member's ancestor/);
-    await assert.rejects(f.team.handle(member.id, "agent", { action: "stop", id: "root" }), /Only a main session or a member's ancestor/);
+    await assert.rejects(f.team.handle(member.id, "agent", { action: "stop", id: second.id }), /Only a main teammate or a teammate's ancestor/);
+    await assert.rejects(f.team.handle(member.id, "agent", { action: "stop", id: "root" }), /Only a main teammate or a teammate's ancestor/);
     await client.request("agent", { action: "stop", id: member.id });
     assert.equal(f.team.store.state.members[member.id].status, "stopped");
     await client.request("agent", { action: "resume", id: member.id, brief: "continue", model: "test/model" });
     await until(() => f.team.store.state.members[member.id].status === "idle");
     await f.team.handle("root", "agent", { action: "stop", id: second.id });
     await until(() => f.team.store.state.members[second.id].status === "stopped");
-    await assert.rejects(f.team.handle("root", "agent", { action: "resume", id: second.id, brief: "x", model: "test/model", analysis: "separate" }), /a main session keeps its own environment/);
+    await assert.rejects(f.team.handle("root", "agent", { action: "resume", id: second.id, brief: "x", model: "test/model", analysis: "separate" }), /a main teammate keeps its own environment/);
     await f.team.handle("root", "agent", { action: "resume", id: second.id, brief: "x", model: "test/model" });
     assert.deepEqual(launched, [second.id]);
     client = await mainClient(f.team, second.id);
@@ -1098,7 +1135,7 @@ test("leaving returns in-progress tasks and keeps the leaver's members manageabl
   const f = await setup(10, 2, true);
   try {
     const own = await f.team.handle("root", "agent", { ...launch, name: "own" }) as { id: string };
-    await assert.rejects(f.team.handle("root", "ui", { action: "leave" }), /only main session/, "the last main session cannot strand live members");
+    await assert.rejects(f.team.handle("root", "ui", { action: "leave" }), /only main teammate/, "the last main teammate cannot strand live members");
     await f.team.handle("root", "agent", { action: "stop", id: own.id });
     const second = await addMain(f.team, f.home);
     const client = await mainClient(f.team, second.id);

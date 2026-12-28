@@ -10,14 +10,14 @@ export interface TeamSnapshot {
 
 export interface PanelHost {
   self: string;
-  /** True in a member session; false in a main session. */
+  /** True in a teammate session; false in a main teammate. */
   child: boolean;
   snapshot(includeMessages?: boolean): Promise<TeamSnapshot>;
   visit(id: string): Promise<void>;
   requestTask(text: string): Promise<string>;
   feedback(task: TaskView, text: string): Promise<string>;
   resume(memberId: string): Promise<void>;
-  /** Stops a member and relaunches it as a main session (user only). */
+  /** Stops a teammate and relaunches it as a main teammate (user only). */
   promote(memberId: string): Promise<void>;
   drafts: Map<string, string>;
 }

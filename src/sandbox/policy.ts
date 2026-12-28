@@ -7,7 +7,7 @@ import { stateRoot } from "../settings/config.ts";
 import { assertNetworkNarrower, validatePolicy, type NetworkPolicy } from "./egress.ts";
 import { dirname, join, resolve } from "node:path";
 
-/** Canonical directory grants; write implies read. Undefined access means an unsandboxed member. */
+/** Canonical directory grants; write implies read. Undefined access means an unsandboxed teammate. */
 export interface Access { read: string[]; write: string[]; network: NetworkPolicy }
 export interface AccessRequest { read?: string[]; write?: string[]; network?: NetworkPolicy }
 export interface SandboxStatus { available: boolean; backend: "docker"; reason?: string }
@@ -42,33 +42,33 @@ export function resolveAccess(request: AccessRequest, base: string): Access {
 /** Throws unless child grants are the same as or narrower than the actor's; an unsandboxed actor may grant anything. */
 export function assertNarrower(actor: Access | undefined, child: Access | undefined): void {
   if (!actor) return;
-  if (!child) throw new Error("A sandboxed member cannot launch or resume an unsandboxed member");
-  for (const path of child.write) if (!writable(actor, path)) throw new Error(`Write access to ${path} exceeds the requesting member's access`);
-  for (const path of child.read) if (!readable(actor, path)) throw new Error(`Read access to ${path} exceeds the requesting member's access`);
+  if (!child) throw new Error("A sandboxed teammate cannot launch or resume an unsandboxed teammate");
+  for (const path of child.write) if (!writable(actor, path)) throw new Error(`Write access to ${path} exceeds the requesting teammate's access`);
+  for (const path of child.read) if (!readable(actor, path)) throw new Error(`Read access to ${path} exceeds the requesting teammate's access`);
   assertNetworkNarrower(actor.network, child.network);
 }
 
-/** Host paths a member mounts, and the subset it can write. */
+/** Host paths a teammate mounts, and the subset it can write. */
 export interface MountSet { sources: string[]; writes: string[] }
-/** Grants are identity-checked at start, so only a member's other mounts count as sources; its writable grants are its writes. */
+/** Grants are identity-checked at start, so only a teammate's other mounts count as sources; its writable grants are its writes. */
 export const mountSet = (mounts: { source: string; rw: boolean }[], grants: string[]): MountSet => ({
   sources: mounts.filter(mount => !grants.includes(mount.source)).map(mount => mount.source),
   writes: mounts.filter(mount => mount.rw && grants.includes(mount.source)).map(mount => mount.source) });
 /**
  * Docker resolves bind sources when a container starts. A sandboxed writer can replace any entry strictly below its
- * writable directory, so no member may mount a path strictly inside another live member's writable directory, in either
- * direction. Equal paths are safe: a writer cannot replace its own mount point. A member's own non-grant mounts (runtime,
+ * writable directory, so no teammate may mount a path strictly inside another live teammate's writable directory, in either
+ * direction. Equal paths are safe: a writer cannot replace its own mount point. A teammate's own non-grant mounts (runtime,
  * bridge) must not sit inside its own writable directory either, or it could swap them before its next start.
  */
 export function assertStableGrants(mine: MountSet, others: MountSet[]): void {
   const below = (set: MountSet, writer: MountSet) => set.sources.find(path => writer.writes.some(root => path !== root && within(path, root)));
   for (const other of [...others, mine]) {
     const path = below(mine, other) ?? below(other, mine);
-    if (path) throw new Error(`Mount ${path} lies strictly inside a sandboxed member's writable directory; grant that directory or a path outside it`);
+    if (path) throw new Error(`Mount ${path} lies strictly inside a sandboxed teammate's writable directory; grant that directory or a path outside it`);
   }
 }
 
-/** Pi agent-directory entries members need: installed packages, extensions, themes, skills, prompts, and settings Pi reads at startup. */
+/** Pi agent-directory entries teammates need: installed packages, extensions, themes, skills, prompts, and settings Pi reads at startup. */
 export const agentRuntime = ["npm", "extensions", "themes", "skills", "prompts", "AGENTS.md", "keybindings.json", "acstack.json", "models-store.json"];
 export const generatedAgentFiles = ["settings.json", "auth.json", "trust.json", "web-search.json"];
 
@@ -80,13 +80,13 @@ export function packageRoot(file: string): string {
 }
 
 // Container memory caps; the aggregate guard keeps the sum of caps within 75% of host RAM.
-// shortcut: fixed per-member cap, add a setting if real workloads need more.
+// shortcut: fixed per-teammate cap, add a setting if real workloads need more.
 export const memberMemory = 2 * 1024 ** 3;
 export const memberPids = 1024;
 export const maxSandboxed = () => Math.max(1, Math.floor(totalmem() * 0.75 / memberMemory));
 
 const dockerfile = new URL("./member.Dockerfile", import.meta.url);
-/** Image tag tied to the host Pi version and this Dockerfile, so members run the same Pi as Main. */
+/** Image tag tied to the host Pi version and this Dockerfile, so teammates run the same Pi as Main. */
 export function memberImage(piVersion: string): { tag: string; build: string } {
   const hash = createHash("sha256").update(readFileSync(dockerfile)).digest("hex").slice(0, 12);
   const tag = `ac-teams-member:${piVersion}-${hash}`, file = fileURLToPath(dockerfile);
@@ -99,8 +99,8 @@ export function sandboxStatus(image: { tag: string; build: string }, docker = "d
   if (process.platform !== "linux") return status("Enforced access requires Linux");
   const probe = spawnSync(docker, ["image", "inspect", "--format", "{{json .Config.Volumes}}", image.tag], { encoding: "utf8", timeout: 10000 });
   if (probe.error) return status(`Docker is unavailable: ${probe.error.message}`);
-  if (probe.status !== 0) return status(/No such image/i.test(probe.stderr) ? `Member image ${image.tag} is missing; build it with: ${image.build}` : `Docker cannot be used: ${probe.stderr.trim().slice(0, 300)}`);
-  if (!["null", "{}"].includes(probe.stdout.trim())) return status(`Member image ${image.tag} declares volumes; rebuild it from the shipped Dockerfile`);
+  if (probe.status !== 0) return status(/No such image/i.test(probe.stderr) ? `Teammate image ${image.tag} is missing; build it with: ${image.build}` : `Docker cannot be used: ${probe.stderr.trim().slice(0, 300)}`);
+  if (!["null", "{}"].includes(probe.stdout.trim())) return status(`Teammate image ${image.tag} declares volumes; rebuild it from the shipped Dockerfile`);
   return status();
 }
 
@@ -110,7 +110,7 @@ export interface SandboxPlan {
   runtime: string[]; launch: string; bridge: string;
 }
 export interface Mount { source: string; target: string; readonly: boolean }
-/** Every host path a member container sees. Nothing else on the host is mounted. */
+/** Every host path a teammate container sees. Nothing else on the host is mounted. */
 export function sandboxMounts(plan: SandboxPlan): Mount[] {
   const mounts: Mount[] = [
     ...plan.access.read.map(path => ({ source: path, target: path, readonly: true })),

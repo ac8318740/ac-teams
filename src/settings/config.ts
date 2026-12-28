@@ -6,7 +6,7 @@ import { isRecord } from "../team/connection.ts";
 
 export interface DisplaySettings { tasks: boolean; agents: boolean }
 export const defaultDisplaySettings: DisplaySettings = { tasks: true, agents: true };
-/** ac-teams state outside Pi's agent directory: settings, team stores, and generated member configuration. */
+/** ac-teams state outside Pi's agent directory: settings, team stores, and generated teammate configuration. */
 export const stateRoot = () => join(homedir(), ".pi", "ac-teams");
 const displayPath = () => join(stateRoot(), "display.json");
 

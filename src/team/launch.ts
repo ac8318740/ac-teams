@@ -24,12 +24,13 @@ interface LaunchHooks {
   event(id: string, event: unknown): void;
   started(id: string, agent: RpcAgent | TerminalAgent): void;
   resumeMain(id: string): Promise<string>;
+  launchMain(actor: string, args: AgentArgs): Promise<unknown>;
   cleaning(id: string): boolean;
 }
 
 export const liveMembers = (store: Store): Member[] => Object.values(store.state.members).filter(member => !isMain(member) && isLive(member));
 
-/** Reserves capacity and task ownership, starts a native member, and rolls failed starts back. */
+/** Reserves capacity and task ownership, starts a native teammate, and rolls failed starts back. */
 export class MemberLaunch {
   private analysisPolicies = new Map<string, ReturnType<typeof analysisPolicy>>();
   private extensionNudges = new Set<string>();
@@ -51,7 +52,7 @@ export class MemberLaunch {
   }
   view(member: Member) {
     const { token: _token, identity: _identity, ...view } = member;
-    return member.role === "member" ? { ...view, analysis: member.analysis ?? "auto", analysisPolicy: this.analysisPolicies.get(member.id) } : view;
+    return member.role === "sub" ? { ...view, analysis: member.analysis ?? "auto", analysisPolicy: this.analysisPolicies.get(member.id) } : view;
   }
   resources() {
     const sample = (this.options.resources ?? hostResources)();
@@ -61,7 +62,7 @@ export class MemberLaunch {
     if (startingMembers) warnings.push(`${startingMembers} teammate(s) still starting; their full memory cost is not yet reflected in host headroom.`);
     return { ...sample, liveMembers: live.length, startingMembers, warnings };
   }
-  /** Transcript root: Main's session directory, without any ac-teams nesting if Main itself resumed a member transcript. */
+  /** Transcript root: Main's session directory, without any ac-teams nesting if Main itself resumed a teammate transcript. */
   sessionDir(id: string): string {
     const root = resolve(this.options.sessionDir ?? join(this.store.dir, "sessions")).replace(/\/ac-teams\/[^/]+\/[^/]+$/, "");
     return join(root, "ac-teams", this.store.state.id, id);
@@ -72,15 +73,16 @@ export class MemberLaunch {
     if (!args.brief?.trim()) throw new Error("A launch or resume brief is required");
     if (!args.model || !args.model.includes("/")) throw new Error(`Model must be provider/model, such as anthropic/claude-opus-4-5${args.model ? `, not "${args.model}"` : ""}. Omit it to use your own model.`);
     const resumed = args.action === "resume" ? state.members[args.id ?? ""] : undefined;
-    if (args.action === "resume" && (!resumed || !resumed.sessionFile || !canControl(state, actor, resumed.id))) throw new Error("Resume requires a stopped member you control with a native session file");
+    if (args.action === "resume" && (!resumed || !resumed.sessionFile || !canControl(state, actor, resumed.id))) throw new Error("Resume requires a stopped teammate you control with a native session file");
+    if (args.action === "launch" && args.main) return this.hooks.launchMain(actor, args);
     if (resumed && isMain(resumed)) {
-      if (args.analysis !== undefined) throw new Error("Analysis can only be set for teammate launches; a main session keeps its own environment");
+      if (args.analysis !== undefined) throw new Error("Analysis can only be set for teammate launches; a main teammate keeps its own environment");
       return this.hooks.resumeMain(resumed.id);
     }
-    if (resumed && this.hooks.cleaning(resumed.id)) throw new Error("Worktree cleanup is running; cannot resume this member");
-    if (resumed && (isLive(resumed) || (resumed.pid && processAlive(resumed.pid, resumed.identity)))) throw new Error("Cannot resume a live or uncertain member; send it new instructions with team_message, or stop it with team_agent before resuming");
+    if (resumed && this.hooks.cleaning(resumed.id)) throw new Error("Worktree cleanup is running; cannot resume this teammate");
+    if (resumed && (isLive(resumed) || (resumed.pid && processAlive(resumed.pid, resumed.identity)))) throw new Error("Cannot resume a live or uncertain teammate; send it new instructions with team_message, or stop it with team_agent before resuming");
     const depth = resumed ? resumed.depth : parent.depth + 1;
-    if (depth > state.depth || liveMembers(this.store).length >= state.limit) throw new Error("Team depth or live-member ceiling reached (idle members count)");
+    if (depth > state.depth || liveMembers(this.store).length >= state.limit) throw new Error("Team depth or live sub teammate ceiling reached (idle sub teammates count)");
     if (!resumed && (args.name === "main" || args.name === "root" || Object.values(state.members).some(member => member.name === args.name || member.id === args.name))) throw new Error("Teammate name is already in use or reserved");
     const id = resumed?.id ?? randomUUID().slice(0, 16);
     const cwd = realpathSync(resolve(args.cwd ?? resumed?.cwd ?? parent.cwd));
@@ -89,18 +91,18 @@ export class MemberLaunch {
     const access = resumed ? resumed.access : args.access ? resolveAccess({ ...args.access, network: args.access.network ?? parent.access?.network }, cwd) : parent.access;
     assertNarrower(parent.access, access);
     if (access) {
-      if (!readable(access, cwd)) throw new Error("The member cwd must be inside its granted directories");
+      if (!readable(access, cwd)) throw new Error("The teammate cwd must be inside its granted directories");
       if (args.worktree) throw new Error("Worktrees cannot be combined with enforced access");
-      // Container memory caps must stay within host RAM in total; unsandboxed members are not limited.
-      if (liveMembers(this.store).filter(other => other.access && other.id !== resumed?.id).length >= maxSandboxed()) throw new Error(`At most ${maxSandboxed()} enforced members can run at once on this host`);
+      // Container memory caps must stay within host RAM in total; unsandboxed teammates are not limited.
+      if (liveMembers(this.store).filter(other => other.access && other.id !== resumed?.id).length >= maxSandboxed()) throw new Error(`At most ${maxSandboxed()} enforced teammates can run at once on this host`);
       const status = this.sandboxRuntime.status();
       if (!status.available) throw new Error(`Enforced access is unavailable: ${status.reason}`);
     }
-    // The provider endpoint bypasses the allowlist, so a restricted member keeps its provider and its children inherit it.
+    // The provider endpoint bypasses the allowlist, so a restricted teammate keeps its provider and its children inherit it.
     const provider = args.model.slice(0, args.model.indexOf("/"));
     const locked = resumed ? resumed.provider : parent.access?.network.allow ? parent.provider : undefined;
-    if (access?.network.allow && locked && provider !== locked) throw new Error(`A member with restricted network access can only use ${locked} models`);
-    const member: Member = resumed ? { ...resumed, token: randomUUID(), status: "starting", error: undefined, contextUsage: undefined, modelName: undefined, handover: undefined } : { id, name: args.name, role: "member", parent: actor, depth, token: randomUUID(), cwd, status: "starting", notified: 0, access, provider: access ? provider : undefined };
+    if (access?.network.allow && locked && provider !== locked) throw new Error(`A teammate with restricted network access can only use ${locked} models`);
+    const member: Member = resumed ? { ...resumed, token: randomUUID(), status: "starting", error: undefined, contextUsage: undefined, modelName: undefined, handover: undefined } : { id, name: args.name, role: "sub", parent: actor, depth, token: randomUUID(), cwd, status: "starting", notified: 0, access, provider: access ? provider : undefined };
     member.analysis = args.analysis ?? resumed?.analysis ?? "auto";
     const policy = analysisPolicy(member);
     const resources = this.resources();
@@ -110,7 +112,6 @@ export class MemberLaunch {
     // Reserve synchronously before the first await so concurrent launches cannot oversubscribe or double-assign.
     this.store.update(next => {
       next.members[id] = member;
-      if (next.members[actor].attention === "handoff") delete next.members[actor].attention;
       if (assigned) Object.assign(next.tasks[assigned.id], { owner: id, delegator: actor, revision: next.tasks[assigned.id].revision + 1 });
     });
     this.analysisPolicies.set(id, policy);
@@ -132,7 +133,7 @@ export class MemberLaunch {
       if (this.hooks.closed() || this.store.state.members[id].status !== "starting") throw new Error("Launch was stopped before startup");
       const slash = args.model.indexOf("/");
       const modelId = args.model.slice(slash + 1);
-      // Each member gets its own transcript directory, so a sandboxed member cannot read or alter others.
+      // Each teammate gets its own transcript directory, so a sandboxed teammate cannot read or alter others.
       const sessions = resumed?.sessionFile ? dirname(resumed.sessionFile) : this.sessionDir(id);
       mkdirSync(sessions, { recursive: true, mode: 0o700 });
       this.protocol.sessionDirs.set(id, sessions);
@@ -155,14 +156,14 @@ export class MemberLaunch {
       if (this.hooks.closed() || this.store.state.members[id].status !== "starting") throw new Error("Launch was stopped before extension selection completed");
       const rpcArgs = [...(this.options.interactive ? [] : ["--mode", "rpc"]), "--session-dir", sessions, ...(selection && inventory ? selectedExtensionArgs(selection, inventory, this.options.extension) : []), "-e", this.options.extension, "--provider", provider, "--model", modelId, "--thinking", args.thinking ?? "off"];
       if (resumed?.sessionFile) rpcArgs.push("--session", resumed.sessionFile);
-      // ACSTACK_AGENT_ROLE tells ACStack hooks this is not a main session; children inherit it.
+      // ACSTACK_AGENT_ROLE tells ACStack hooks this is not a main teammate; children inherit it.
       const identity = { ...(selection?.heapMb ? { NODE_OPTIONS: workerNodeOptions(process.env.NODE_OPTIONS, selection.heapMb) } : {}), PI_LENS_WARM_ATTACH: policy.warmAttach, HERDR_ENV: "0", ACSTACK_AGENT_ROLE: "member", AC_TEAMS_SOCKET: join(this.store.dir, "coordinator.sock"), AC_TEAMS_MEMBER: id, AC_TEAMS_TOKEN: member.token, AC_TEAMS_ACCESS: JSON.stringify(access ? { enforced: true, ...access } : { enforced: false }) };
       const spawnOptions = access
         ? await this.sandboxRuntime.prepare(id, access, member.cwd, provider, modelId, rpcArgs, identity, sessions)
         : { cwd: member.cwd, args: rpcArgs, command: this.options.command, env: { ...process.env, ...identity, AC_TEAMS_TERMINAL_SOCKET: join(this.store.dir, "t.sock") } };
       const readiness = new Promise<void>((done, fail) => {
         this.protocol.ready.set(id, { resolve: done, reject: error => { rejected = true; fail(error); } });
-        // Enforced members start with an empty compile cache, so Pi recompiles TypeScript extensions (about 20 s here).
+        // Enforced teammates start with an empty compile cache, so Pi recompiles TypeScript extensions (about 20 s here).
         timer = setTimeout(() => fail(new Error("ac-teams child readiness timed out")), access ? 90000 : 20000);
       });
       // Attach immediately: a spawn error must not leave a rejected readiness promise unobserved.
