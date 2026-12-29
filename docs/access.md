@@ -96,7 +96,7 @@ Promoting an enforced teammate to a main teammate relaunches it outside the cont
 
 ## Known limits
 
-- Tools outside the mounted runtime, such as the ACStack CLI at `~/.claude/acstack/bin/acstack`, need explicit read grants for their directory and any symlink target. Grant those narrow directories, never `~/.claude`, which holds credentials.
+- Tools outside the mounted runtime, such as the ACStack CLI at `~/.acstack/bin/acstack` (`~/.claude/acstack/bin/acstack` in ACStack 0.82.0 and earlier), need explicit read grants for their directory and any symlink target. Grant those narrow directories, never `~/.claude` or `~/.acstack`, which hold credentials.
 - Interactive teammates run in the team's tmux pane through `docker start --attach`, on the container's own terminal.
 - Linux only. [Development](https://github.com/ac8318740/ac-teams/blob/main/docs/development.md#enforced-access-verification) records what has been verified.
 
