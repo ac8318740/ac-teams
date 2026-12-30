@@ -87,13 +87,7 @@ This follows ACStack's automatic staged-release approach. Final publication stil
 
 Only `main` can stage releases. The workflow rejects other branches and tags before checkout. The GitHub environment `npm` also restricts deployments to the branch `main`, with no allowed tags.
 
-Store `NPM_TOKEN` only in that environment, not as a repository secret. This keeps older workflows on other branches from accessing it. Set it using an interactive prompt, not a token pasted into a command or chat:
-
-```sh
-gh secret set NPM_TOKEN --repo ac8318740/ac-teams --env npm
-```
-
-Reuse acstack's token only if its permissions allow creating and staging `ac-teams`. GitHub cannot reveal the existing secret value. Otherwise, create a granular npm token with stage-publish access. npm requires 2FA on the publishing account.
+In the npm package settings, trust GitHub Actions for `ac8318740/ac-teams`, workflow `publish-npm.yml`, and environment `npm`. Leave direct publishing and dist-tag management disabled. GitHub Actions stages with its workflow identity. A maintainer approves the release with 2FA.
 
 For a retry without another commit, run the workflow manually from `main` in GitHub Actions or dispatch it:
 
