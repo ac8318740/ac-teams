@@ -30,7 +30,7 @@ test("only main can stage releases; dev, feature branches, tags, and missing ref
   assert.ok(workflow.indexOf("- name: Check release branch") < workflow.indexOf("uses: actions/checkout"));
 });
 
-test("publishing requires a token, skips published versions, and never hides stage failures", () => {
+test("staging uses OIDC, skips published versions, and never hides stage failures", () => {
   const mock = `npm() {
     if [[ "$1" == "view" ]]; then return "\${MOCK_VIEW_STATUS:-1}"; fi
     printf 'npm %s\\n' "$*"
@@ -40,11 +40,10 @@ test("publishing requires a token, skips published versions, and never hides sta
     return "\${MOCK_STAGE_STATUS:-0}"
   }\n`;
   const run = (env: NodeJS.ProcessEnv) => spawnSync("bash", ["-c", mock + script("Stage release for npm approval")], {
-    env: { ...process.env, NODE_AUTH_TOKEN: "test-not-a-real-token", MOCK_VIEW_STATUS: "1", MOCK_STAGE_STATUS: "0", ...env }, encoding: "utf8",
+    env: { PATH: process.env.PATH, MOCK_VIEW_STATUS: "1", MOCK_STAGE_STATUS: "0", ...env }, encoding: "utf8",
   });
-  const missing = run({ NODE_AUTH_TOKEN: "" });
-  assert.equal(missing.status, 1);
-  assert.match(missing.stdout, /Set NPM_TOKEN/);
+  assert.match(workflow, /id-token: write/);
+  assert.doesNotMatch(workflow, /NPM_TOKEN|NODE_AUTH_TOKEN/);
   const published = run({ MOCK_VIEW_STATUS: "0" });
   assert.equal(published.status, 0);
   assert.doesNotMatch(published.stdout, /npm stage/);
