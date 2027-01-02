@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { promisify } from "node:util";
 import { createMemberLabels, readState, stateLabels, teamsHome } from "../team/snapshot.ts";
-import { handoverPrompt, teamEntryType, type TeamEntry } from "../members/main-terminal.ts";
+import { handoverPrompt, labelTerminal, teamEntryType, type TeamEntry } from "../members/main-terminal.ts";
 import { isMain, memberName, taskName, type TeamState, type AgentArgs, type UserAction } from "../types.ts";
 import { Coordinator } from "../team/coordinator.ts";
 import { Connection } from "../team/connection.ts";
@@ -136,6 +136,7 @@ export function createSession(pi: ExtensionAPI, extension: string, loadedPaths: 
     connection = link;
     linkedSession = ctx.sessionManager.getSessionId();
     if (!team) remember({ team: teamId(ctx), member: record.id });
+    if (ctx.mode === "tui") await labelTerminal(linkedSession);
     return true;
   }
   /** The coordinator owner went away: one main teammate takes the owner lock, the rest reconnect to it. */
@@ -195,12 +196,13 @@ export function createSession(pi: ExtensionAPI, extension: string, loadedPaths: 
         return { token: auth.apiKey, expires };
       },
       interactive: ctx.mode === "tui", model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined, thinking: pi.getThinkingLevel(),
-    }).then(value => {
+    }).then(async value => {
       coordinator = value;
       linkedSession = ctx.sessionManager.getSessionId();
       if (!team) remember({ team: value.store.state.id, member: value.self });
       if (ctx.isIdle?.() === false) value.recordEvent(value.self, { type: "agent_start" });
       if (inputCount > 0) value.recordEvent(value.self, { type: "blocked", active: true });
+      if (ctx.mode === "tui") await labelTerminal(linkedSession);
       return value;
     }, error => { opening = undefined; throw error; });
     return opening;
@@ -236,6 +238,7 @@ export function createSession(pi: ExtensionAPI, extension: string, loadedPaths: 
     receiveAttention({ busy: false, blocked: false });
     coordinator = undefined;
     opening = undefined;
+    if (linkedSession && context?.mode === "tui") await labelTerminal();
     linkedSession = undefined;
   }
   /** A resumed main teammate reconnects to its team, or offers to run the coordinator and resume the team's teammates. */
