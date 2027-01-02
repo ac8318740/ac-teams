@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { visitMember } from "../src/ui/terminal-ui.ts";
+import { labelTerminal } from "../src/members/main-terminal.ts";
 import type { PanelHost } from "../src/ui/types.ts";
 
 // SAFETY: main navigation only reads mode and must never open a tmux UI.
@@ -15,9 +16,10 @@ const agent = (pane = "w2:p7") => ({ agent: "pi", pane_id: pane, agent_session: 
 
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "at-navigation-"));
-  const original = { PATH: process.env.PATH, HERDR_ENV: process.env.HERDR_ENV };
+  const original = { PATH: process.env.PATH, HERDR_ENV: process.env.HERDR_ENV, HC_TERMINAL_ID: process.env.HC_TERMINAL_ID };
   process.env.PATH = `${dir}:${original.PATH}`;
   process.env.HERDR_ENV = "1";
+  delete process.env.HC_TERMINAL_ID;
   const log = join(dir, "calls.jsonl"), response = join(dir, "response.json");
   writeFileSync(response, JSON.stringify({ agents: [agent()] }));
   const script = `#!${process.execPath}
@@ -30,7 +32,7 @@ console.log(JSON.stringify({ result: response }));
 `;
   writeFileSync(join(dir, "herdr"), script, { mode: 0o755 });
   writeFileSync(join(dir, "tmux"), script, { mode: 0o755 });
-  return { set(value: unknown) { writeFileSync(response, JSON.stringify(value)); }, calls: () => readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line)), close() {
+  return { dir, log, set(value: unknown) { writeFileSync(response, JSON.stringify(value)); }, calls: () => readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line)), close() {
     for (const [key, value] of Object.entries(original)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
     rmSync(dir, { recursive: true, force: true });
   } };
@@ -65,6 +67,40 @@ test("main navigation gives simple errors outside Herdr or when the destination 
     assert.ok(f.calls().every(args => args[1] !== "focus"), "never guess by working directory or name");
     f.set({ agents: [agent()], failFocus: true });
     await assert.rejects(visitMember(ctx, host, "/unused", "root"), { message: "Could not find or switch to this main in Herdr. Open its tab manually." });
+  } finally { f.close(); }
+});
+
+test("selecting a main in Herdr App finds its labeled terminal and shows its tab", async () => {
+  const f = fixture();
+  try {
+    delete process.env.HERDR_ENV;
+    process.env.HC_TERMINAL_ID = "t1";
+    process.env.PATH = f.dir; // Hides any real herdr-app and herdr-link.
+    const tool = (name: string, body: string) => writeFileSync(join(f.dir, name), `#!${process.execPath}
+require("node:fs").appendFileSync(${JSON.stringify(f.log)}, JSON.stringify([${JSON.stringify(name)}, ...process.argv.slice(2)]) + "\\n");
+${body}`, { mode: 0o755 });
+    const terminals = (...addresses: string[]) => tool("hc", `console.log(${JSON.stringify(JSON.stringify({ terminals: addresses.map(address => ({ address })) }))});`);
+    await labelTerminal("main-teammate");
+    terminals("t7");
+    await labelTerminal("main-teammate");
+    await labelTerminal();
+    assert.deepEqual(f.calls(), [["hc", "label", "t1", "ac-teams.session=main-teammate"], ["hc", "label", "t1", "ac-teams.session="]], "a missing hc is ignored");
+
+    await assert.rejects(visitMember(ctx, host, "/unused", "root"), /This main is in terminal t7; Ctrl-click t7 to open it/);
+    tool("herdr-link", "");
+    await visitMember(ctx, host, "/unused", "root");
+    assert.deepEqual(f.calls().slice(-2), [["hc", "ls", "--json", "--label", "ac-teams.session=main-teammate"], ["herdr-link", "focus", "t7"]]);
+    tool("herdr-app", "");
+    await visitMember(ctx, host, "/unused", "root");
+    assert.deepEqual(f.calls().at(-1), ["herdr-app", "do", "agent.focus", "--terminal", "t7"]);
+    for (const [addresses, message] of [
+      [[], "Could not find this main in Herdr. Open its tab manually."],
+      [["t7", "t8"], "This main is in one of these terminals: t7, t8. Ctrl-click one to open it."],
+    ] as const) {
+      terminals(...addresses);
+      await assert.rejects(visitMember(ctx, host, "/unused", "root"), { message });
+      assert.equal(f.calls().at(-1)[0], "hc", "never guess between terminals");
+    }
   } finally { f.close(); }
 });
 
