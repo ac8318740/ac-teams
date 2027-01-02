@@ -20,7 +20,38 @@ export function mainEnv(env: NodeJS.ProcessEnv = process.env): Record<string, st
   return clean;
 }
 
+const sessionLabel = "ac-teams.session";
+let labeling = Promise.resolve();
+/** Marks this process's Herdr Core terminal with its session, so other mains can find its tab; no session clears the mark. */
+export function labelTerminal(sessionId = ""): Promise<void> {
+  const terminal = process.env.HC_TERMINAL_ID;
+  if (!terminal) return Promise.resolve();
+  // One at a time, so a clear on exit cannot finish before an earlier mark.
+  return labeling = labeling.then(async () => {
+    try { await exec("hc", ["label", terminal, `${sessionLabel}=${sessionId}`], { timeout: 5000 }); }
+    catch { /* Only tab switching needs the label, and it reports a missing one. */ }
+  });
+}
+
+async function visitCoreTerminal(sessionId: string | undefined): Promise<void> {
+  let addresses: string[] = [];
+  try {
+    const { terminals } = JSON.parse((await exec("hc", ["ls", "--json", "--label", `${sessionLabel}=${sessionId}`], { timeout: 5000, maxBuffer: 4 * 1024 * 1024 })).stdout);
+    addresses = terminals.map((terminal: { address: string }) => terminal.address);
+  } catch { /* Reported below. */ }
+  const [address] = addresses;
+  if (!address) throw new Error("Could not find this main in Herdr. Open its tab manually.");
+  // A main that crashed leaves its label on the old terminal.
+  if (addresses.length > 1) throw new Error(`This main is in one of these terminals: ${addresses.join(", ")}. Ctrl-click one to open it.`);
+  // Herdr App picks the visible tab: herdr-app reaches it on this machine, herdr-link on the user's desktop.
+  for (const [command, ...args] of [["herdr-app", "do", "agent.focus", "--terminal", address], ["herdr-link", "focus", address]]) {
+    try { await exec(command, args, { timeout: 15000 }); return; } catch { /* Missing, older, or not connected. */ }
+  }
+  throw new Error(`Could not switch tabs in Herdr App. This main is in terminal ${address}; Ctrl-click ${address} to open it.`);
+}
+
 export async function visitMain(member: Pick<Member, "sessionId" | "sessionFile">): Promise<void> {
+  if (process.env.HERDR_ENV !== "1" && process.env.HC_TERMINAL_ID) return visitCoreTerminal(member.sessionId);
   if (process.env.HERDR_ENV !== "1") throw new Error("Open this main in its own terminal. Tab switching requires Herdr.");
   try {
     const result = JSON.parse((await exec("herdr", ["agent", "list"], { timeout: 5000, maxBuffer: 4 * 1024 * 1024 })).stdout);

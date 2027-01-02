@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, existsSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync, existsSync, statSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -803,6 +803,33 @@ for (const live of [false, true]) test(`joining a ${live ? "live" : "stopped"} t
     assert.equal(widgets.size, 0, "shutdown removes the replacement widgets");
     assert.equal(active, previous, "shutdown restores the original editor");
   } finally { await receiver?.close(); await sender.close(); }
+});
+
+for (const live of [false, true]) test(`a main marks its Herdr terminal while it is in a team (${live ? "connected" : "coordinator"})`, async () => {
+  const sender = fixture();
+  let receiver: ReturnType<typeof fixture> | undefined;
+  const original = { PATH: process.env.PATH, HC_TERMINAL_ID: process.env.HC_TERMINAL_ID };
+  const log = join(sender.home, "hc.log");
+  writeFileSync(join(sender.home, "hc"), `#!/bin/sh\necho "$*" >> '${log}'\n`, { mode: 0o755 });
+  try {
+    const team = live ? sender.id : seedTeam(sender, randomUUID());
+    if (live) await sender.execute("team_task", { action: "create", title: "Shared work" });
+    receiver = fixture();
+    process.env.HOME = sender.home;
+    process.env.PATH = `${sender.home}:${original.PATH}`;
+    process.env.HC_TERMINAL_ID = "t1";
+    Object.assign(receiver.ctx, { cwd: sender.home, mode: "tui" });
+    Object.assign(receiver.ctx.ui, { getEditorComponent() { return undefined; }, setEditorComponent() {}, setWidget() {}, setStatus() {} });
+    await receiver.event("session_start");
+    await receiver.commands.get("teams")!.handler(`join ${team}`, receiver.ctx);
+    const calls = () => readFileSync(log, "utf8").trim().split("\n");
+    assert.equal(calls().at(-1), `label t1 ac-teams.session=${receiver.id}`);
+    await receiver.event("session_shutdown");
+    assert.equal(calls().at(-1), "label t1 ac-teams.session=");
+  } finally {
+    for (const [key, value] of Object.entries(original)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    await receiver?.close(); await sender.close();
+  }
 });
 
 test("explicit join rejects unknown, foreign, and path-like IDs without changing teams", async () => {
